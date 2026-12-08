@@ -1,0 +1,8 @@
+node_modules/
+tests/
+scripts/check-orca-compat.mjs
+scripts/orca-compat-snapshot.json
+.orca/
+*.log
+.DS_Store
+Thumbs.db

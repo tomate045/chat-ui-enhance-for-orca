@@ -1,0 +1,109 @@
+{
+  "manifestVersion": 2,
+  "id": "chat-ui-enhance",
+  "publisher": "tomathinn",
+  "author": { "name": "tomathinn" },
+  "name": "Chat UI Enhance",
+  "version": "1.9.0",
+  "description": "左サイドバーとチャット画面を整理し、会話履歴・日本語検索・発言編集・No Worktree Mode を追加します。",
+  "repository": "https://github.com/tomate045/orca-chat-ui-enhance",
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "main": "main.mjs",
+  "pluginApi": 1,
+  "contributes": {
+    "settings": [
+      {
+        "key": "enableLeftHistory",
+        "title": "左一覧に閉じた会話を表示",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableDateDividers",
+        "title": "左一覧の日付区切りと折りたたみ",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableStatusDismiss",
+        "title": "失敗・中断の印を閲覧後に隠す",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableJapaneseSearch",
+        "title": "左一覧の検索を日本語部分一致に対応",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableNewChatQuickLaunch",
+        "title": "新しいチャットを既定エージェントで即起動",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "enableNoWorktreeMode",
+        "title": "新規ワークツリーを作らない（フラット表示）",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "enableEditRewrite",
+        "title": "自分の発言を編集して再送",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableHoverActions",
+        "title": "発言下の操作をホバー時のみ表示",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "enableUsageFormat",
+        "title": "使用量表示をメーター形式にする",
+        "type": "boolean",
+        "default": true
+      }
+    ],
+    "hooks": [
+      {
+        "event": "workspace.create.before"
+      }
+    ],
+    "commands": [
+      {
+        "id": "dismiss-notice",
+        "title": "Chat UI Enhance: お知らせを閉じる"
+      },
+      {
+        "id": "restore-orca",
+        "title": "Chat UI Enhance: Orca 本体の変更を元に戻す"
+      },
+      {
+        "id": "toggle-project-worktrees",
+        "title": "Chat UI Enhance: このプロジェクトのワークツリー作成を切り替え",
+        "when": "workspace"
+      },
+      {
+        "id": "search-cjk-sessions",
+        "title": "Chat UI Enhance: セッション日本語検索（内部）"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "notice",
+        "command": "dismiss-notice"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "settings:own" },
+    { "kind": "storage:own" },
+    { "kind": "workspace:read" }
+  ]
+}
