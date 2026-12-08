@@ -400,7 +400,9 @@ function toStringIds(value) {
 async function readNoWorktreeMode(orca) {
   const current = await orca.settings?.get?.(NO_WORKTREE_SETTING)
   if (typeof current === 'boolean') return current
-  return (await orca.settings?.get?.(LEGACY_NO_WORKTREE_SETTING)) === true
+  const legacy = await orca.settings?.get?.(LEGACY_NO_WORKTREE_SETTING)
+  if (typeof legacy === 'boolean') return legacy
+  return true
 }
 
 export async function isWorktreeBlocked(orca, projectId) {

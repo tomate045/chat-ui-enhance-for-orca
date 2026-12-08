@@ -49,7 +49,7 @@
         "key": "enableNoWorktreeMode",
         "title": "新規ワークツリーを作らない（フラット表示）",
         "type": "boolean",
-        "default": false
+        "default": true
       },
       {
         "key": "enableEditRewrite",

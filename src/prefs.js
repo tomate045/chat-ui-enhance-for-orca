@@ -11,7 +11,7 @@
     document.documentElement?.classList.remove('orca' + 'jp-no-hover-actions')
   }
   // 0. プラグイン設定の同期（取得できない環境では各設定の既定値を使う）
-  const PREFS_REV = 9
+  const PREFS_REV = 10
   if (window.__cuePrefs?.rev !== PREFS_REV) {
     if (window.__cuePrefs) {
       window.__cuePrefs.stop?.()
@@ -30,7 +30,7 @@
       enableUsageFormat: true,
       enableJapaneseSearch: true,
       enableNewChatQuickLaunch: false,
-      enableNoWorktreeMode: false,
+      enableNoWorktreeMode: true,
     }
     const PLUGIN_ID = 'chat-ui-enhance'
     const FALLBACK_KEYS = ['tomathinn.chat-ui-enhance', 'tomate045.chat-ui-enhance', 'personal.chat-ui-enhance', 'local.chat-ui-enhance']
@@ -157,7 +157,7 @@
       },
     }
   }
-  const pref = (key) => (key === 'enableNewChatQuickLaunch' || key === 'enableNoWorktreeMode')
+  const pref = (key) => key === 'enableNewChatQuickLaunch'
     ? window.__cuePrefs?.get?.(key) === true : window.__cuePrefs?.get?.(key) !== false
   const onPrefChange = (fn) => window.__cuePrefs?.onChange?.(fn) || (() => {})
 
