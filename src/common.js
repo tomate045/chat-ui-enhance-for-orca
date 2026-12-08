@@ -85,7 +85,9 @@
     const raw = window.__cueHist?.orca?.store?.getState?.()?.settings?.uiLanguage
       || document.documentElement?.lang || ''
     const code = String(raw).trim().toLowerCase()
-    if (code && code !== 'auto') return code.startsWith('ja') ? 'ja' : 'en'
+    if (code && code !== 'auto' && code !== 'system' && code !== 'default') {
+      return /(?:^|[/:-])ja(?:[-_]|$)/.test(code) ? 'ja' : 'en'
+    }
     if (typeof location !== 'undefined' && (/^(?:about:blank|https:\/\/(?:test\.invalid|orca\.local)(?:\/|$))/.test(location.href))) return 'ja'
     const nav = String(typeof navigator !== 'undefined' ? navigator.language || '' : '').toLowerCase()
     return !nav || nav.startsWith('ja') ? 'ja' : 'en'
