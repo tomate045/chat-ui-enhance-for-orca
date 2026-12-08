@@ -1,7 +1,7 @@
   // 3. 自分のメッセージを書き換えてやり直す（Claude・Codex のみ。Orca の巻き戻しに対応したエージェントだけ）
   //    鉛筆を押すと元の文が入力欄に入るだけで、会話はまだ消さない。送信した時点で巻き戻しを確定し、書き換えた文を送る
   //    Orca の「ここに巻き戻す」ボタンは CSS で隠し、裏で使う
-  const EDIT_REV = 19
+  const EDIT_REV = 20
   if (window.__cueEdit?.rev !== EDIT_REV) { whenReady(() => {
     window.__cueEdit?.stop?.()
     const REWIND = 'button:has(> svg.lucide-undo-2), button:has(> svg.lucide-undo2)'
@@ -12,7 +12,7 @@
     const CHAT = `${ROOT}, ${ITEM}, ${COMPOSER}`
     const EDIT_PARTS = `${CHAT}, ${EDITOR}, svg.lucide-undo-2, svg.lucide-undo2`
     const PENCIL = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-pencil size-3.5" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>'
-    const LABEL = '書き換えてやり直す'
+    const LABEL = () => t('書き換えてやり直す', 'Edit and resend')
     const editTarget = (item) => {
       const root = item?.closest(ROOT)
       const ed = root?.querySelector(EDITOR)
@@ -53,7 +53,7 @@
       const draft = ed.editor.getJSON()
       const bar = document.createElement('div')
       bar.className = 'cue-editbar'
-      bar.innerHTML = '<span>送信すると、このメッセージ以降が消えます。</span><button type="button">キャンセル</button>'
+      bar.innerHTML = `<span>${t('送信すると、このメッセージ以降が消えます。', 'Sending will remove this message and later ones.')}</span><button type="button">${t('キャンセル', 'Cancel')}</button>`
       bar.querySelector('button').onclick = () => endEdit(true)
       const box = ed.closest('[class*="rounded"][class*="border"]') || ed.parentElement
       box.parentElement.insertBefore(bar, box)
@@ -71,14 +71,14 @@
       if (!text.trim()) return
       const samePane = () => e.root.isConnected && e.root.contains(e.scope) && e.scope.contains(e.ed)
         && e.scope.dataset.nativeChatComposerScope === e.key && e.ed.getClientRects().length > 0
-      const recover = () => notify({ title: '編集文を送信できませんでした', body: text,
-        actions: [{ label: '編集文をコピー', run: () => navigator.clipboard.writeText(text) }] })
+      const recover = () => notify({ title: t('編集文を送信できませんでした', 'Could not send edited message'), body: text,
+        actions: [{ label: t('編集文をコピー', 'Copy text'), run: () => navigator.clipboard.writeText(text) }] })
       if (!samePane()) { endEdit(false); recover(); return }
       committing = true
       try {
         const item = itemById(e.root, e.id)
         const rw = item && item.querySelector(REWIND)
-        if (!rw || !e.root.contains(rw) || rw.disabled || rw.getAttribute('aria-disabled') === 'true') { notify({ title: '巻き戻せませんでした', body: 'エージェントが動いている間や、巻き戻しに対応していない会話では使えません。' }); return }
+        if (!rw || !e.root.contains(rw) || rw.disabled || rw.getAttribute('aria-disabled') === 'true') { notify({ title: t('巻き戻せませんでした', 'Could not rewind'), body: t('エージェントが動いている間や、巻き戻しに対応していない会話では使えません。', 'Unavailable while the agent is running or in unsupported chats.') }); return }
         const confirmSelector = '[role="dialog"] button, [role="alertdialog"] button, [data-state="open"] button'
         const existing = new Set([...document.querySelectorAll(confirmSelector)].filter((b) => b.offsetParent !== null))
         rw.click()
@@ -89,7 +89,7 @@
         }, 5000)
         if (editStopped || edit !== e) return
         if (!samePane() || !item.isConnected) { endEdit(false); recover(); return }
-        if (!ok || ok === 'abort') { notify({ title: '巻き戻しを確認できませんでした' }); return }
+        if (!ok || ok === 'abort') { notify({ title: t('巻き戻しを確認できませんでした', 'Could not confirm rewind') }); return }
         ok.click()
         endEdit(false)
         const removed = await waitFor(() => editStopped || !itemById(e.root, e.id) || !samePane(), 15000)
@@ -160,8 +160,9 @@
           btn.type = 'button'
           btn.className = rewind.className + ' cue-edit'
           btn.classList.remove('cue-rewind-hidden')
-          btn.setAttribute('aria-label', LABEL)
-          btn.title = LABEL
+          const label = LABEL()
+          btn.setAttribute('aria-label', label)
+          btn.title = label
           btn.innerHTML = PENCIL
           btn.addEventListener('click', (e) => {
             e.preventDefault(); e.stopPropagation()

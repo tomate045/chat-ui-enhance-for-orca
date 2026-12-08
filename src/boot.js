@@ -36,7 +36,7 @@
     if (body) { const b = document.createElement('div'); b.className = 'cue-toast-body'; b.textContent = body; el.appendChild(b) }
     if (!compact || actions.length > 0) {
       const row = document.createElement('div'); row.className = 'cue-toast-actions'
-      for (const a of [{ label: '閉じる' }, ...actions]) {
+      for (const a of [{ label: t('閉じる', 'Close') }, ...actions]) {
         const btn = document.createElement('button')
         btn.type = 'button'; btn.textContent = a.label
         if (a.primary) btn.dataset.primary = ''

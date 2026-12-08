@@ -99,11 +99,13 @@
   }) }
   // 6. 設定画面の「使用量の表示形式」の横に「Chat UI Enhance の表示にする」ボタンを置く
   //    押すと、5. が読み取る印付きの書式を設定欄に入れる（元に戻すときは Orca の「リセット」）
-  const FMT_REV = 6
+  const FMT_REV = 7
   if (window.__cueFmt?.rev !== FMT_REV) { whenReady(() => {
     window.__cueFmt?.stop?.()
     document.querySelectorAll('.cue-fmt-btn').forEach((el) => el.remove())
-    const TEMPLATE = '«CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]'
+    const TEMPLATE_JA = '«CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]'
+    const TEMPLATE_EN = '«CUE»[ 5h={5h}][@({5h.reset})][ 7d={7d}][@({7d.reset})][ Fable={fable}][ 30d={30d}]'
+    const currentTemplate = () => (uiLang() === 'ja' ? TEMPLATE_JA : TEMPLATE_EN)
     const setValue = (input, v) => {
       const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
       Object.getOwnPropertyDescriptor(proto, 'value').set.call(input, v)
@@ -127,11 +129,14 @@
         btn = document.createElement('button')
         btn.type = 'button'
         btn.className = 'cue-fmt-btn ' + (reset ? reset.className : '')
-        btn.addEventListener('click', () => { setValue(input, TEMPLATE); decorate() })
+        btn.addEventListener('click', () => { setValue(input, currentTemplate()); decorate() })
         if (reset) reset.before(btn); else input.parentElement.after(btn)
       }
-      const on = input.value.trim() === TEMPLATE
-      const label = on ? 'Chat UI Enhance の表示を使用中' : 'Chat UI Enhance の表示にする'
+      const val = input.value.trim()
+      const on = val === TEMPLATE_JA || val === TEMPLATE_EN
+      const label = on
+        ? t('Chat UI Enhance の表示を使用中', 'Using Chat UI Enhance format')
+        : t('Chat UI Enhance の表示にする', 'Use Chat UI Enhance format')
       if (btn.textContent !== label) btn.textContent = label
       btn.disabled = on
     }

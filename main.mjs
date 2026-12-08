@@ -380,8 +380,17 @@ const NO_WORKTREE_SETTING = 'enableNoWorktreeMode'
 const LEGACY_NO_WORKTREE_SETTING = 'noWorktreeMode'
 const BLOCKED_PROJECTS_KEY = 'noWorktree.blockedProjects'
 const ALLOWED_PROJECTS_KEY = 'noWorktree.allowedProjects'
-const WORKTREES_BLOCKED_REASON =
-  'このプロジェクトでは新規ワークツリーの作成を制限しています。解除はプラグイン設定またはコマンド「このプロジェクトのワークツリー作成を切り替え」から行えます。'
+
+function isJaLocale(locale) {
+  const raw = locale ?? (process.env.LC_ALL || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale || '')
+  return /^ja\b/i.test(String(raw).trim())
+}
+const msg = (ja, en, locale) => (isJaLocale(locale) ? ja : en)
+const worktreesBlockedReason = (locale) => msg(
+  'このプロジェクトでは新規ワークツリーの作成を制限しています。解除はプラグイン設定またはコマンド「このプロジェクトのワークツリー作成を切り替え」から行えます。',
+  'New worktrees are blocked in this project. Change this in plugin settings or via "Chat UI Enhance: Toggle worktrees in this project".',
+  locale,
+)
 
 function toStringIds(value) {
   if (!Array.isArray(value)) return []
@@ -407,7 +416,7 @@ export async function isWorktreeBlocked(orca, projectId) {
 
 export async function handleWorktreeCreateBefore(orca, event, next) {
   if (event?.kind === 'worktree' && await isWorktreeBlocked(orca, event.projectId)) {
-    return { deny: WORKTREES_BLOCKED_REASON }
+    return { deny: worktreesBlockedReason() }
   }
   return next(event)
 }
@@ -426,9 +435,9 @@ async function resolveActiveGitProject(orca) {
   return { id: project.id, name: project.name || project.id }
 }
 
-export async function toggleProjectWorktrees(orca) {
+export async function toggleProjectWorktrees(orca, options = {}) {
   const project = await resolveActiveGitProject(orca)
-  if (!project) return 'Git プロジェクトを開いてから実行してください。'
+  if (!project) return msg('Git プロジェクトを開いてから実行してください。', 'Open a Git project first.', options.locale)
   const modeOn = await readNoWorktreeMode(orca)
   const key = modeOn ? ALLOWED_PROJECTS_KEY : BLOCKED_PROJECTS_KEY
   const current = toStringIds(await orca.storage.get(key))
@@ -437,8 +446,8 @@ export async function toggleProjectWorktrees(orca) {
   await orca.storage.set(key, nextList)
   const blocked = modeOn === exists
   return blocked
-    ? `${project.name}: 新しいワークツリーの作成を制限しました`
-    : `${project.name}: 新しいワークツリーの作成を許可しました`
+    ? `${project.name}: ${msg('新しいワークツリーの作成を制限しました', 'new worktrees blocked', options.locale)}`
+    : `${project.name}: ${msg('新しいワークツリーの作成を許可しました', 'new worktrees allowed', options.locale)}`
 }
 
 export default async function activate(orca) {
@@ -452,7 +461,7 @@ export default async function activate(orca) {
   orca.hooks.on('workspace.create.before', (event, next) => handleWorktreeCreateBefore(orca, event, next))
   orca.commands.register('toggle-project-worktrees', async () => {
     const result = await toggleProjectWorktrees(orca)
-    await showNotice(orca, 'Chat UI Enhance: ' + result, 'クリックで閉じる')
+    await showNotice(orca, 'Chat UI Enhance: ' + result, msg('クリックで閉じる', 'Click to dismiss'))
     return result
   })
   orca.commands.register('search-cjk-sessions', async (args) => {
@@ -475,12 +484,13 @@ export default async function activate(orca) {
     }
     orca.log(`chat-ui-enhance restore: ${status}`)
     if (status === 'restored') {
-      await showNotice(orca, 'Chat UI Enhance: 元に戻しました（再起動で反映）', 'プラグインを無効化してから Orca を再起動してください。')
+      await showNotice(orca, msg('Chat UI Enhance: 元に戻しました（再起動で反映）', 'Chat UI Enhance: Restored (restart to apply)'),
+        msg('プラグインを無効化してから Orca を再起動してください。', 'Disable the plugin, then restart Orca.'))
     } else if (status === 'already-clean') {
-      await showNotice(orca, 'Chat UI Enhance: 元に戻す変更はありません', 'クリックで閉じる')
+      await showNotice(orca, msg('Chat UI Enhance: 元に戻す変更はありません', 'Chat UI Enhance: Nothing to restore'), msg('クリックで閉じる', 'Click to dismiss'))
     } else {
-      const detail = status === 'backup-mismatch' ? '現在の index.html がバックアップと一致しません。' : status
-      await showNotice(orca, 'Chat UI Enhance: 元に戻せませんでした', detail)
+      const detail = status === 'backup-mismatch' ? msg('現在の index.html がバックアップと一致しません。', 'Current index.html does not match the backup.') : status
+      await showNotice(orca, msg('Chat UI Enhance: 元に戻せませんでした', 'Chat UI Enhance: Restore failed'), detail)
     }
   })
   let result, copied = false
@@ -493,11 +503,12 @@ export default async function activate(orca) {
   }
   orca.log(`chat-ui-enhance: ${result}${copied ? ' (assets updated)' : ''}`)
   if (result === 'patched') {
-    await showNotice(orca, 'Chat UI Enhance: 再起動で反映',
-      '左下の歯車から Orca を再起動してください。')
+    await showNotice(orca, msg('Chat UI Enhance: 再起動で反映', 'Chat UI Enhance: Restart to apply'),
+      msg('左下の歯車から Orca を再起動してください。', 'Restart Orca from the Settings button at the bottom left.'))
   } else if (result !== 'ok') {
-    await showNotice(orca, 'Chat UI Enhance: 入れられませんでした',
-      `理由: ${result}。Orca を管理者権限が必要な場所に入れている場合は、ユーザー用の場所に入れ直してください。クリックで閉じる`)
+    await showNotice(orca, msg('Chat UI Enhance: 入れられませんでした', 'Chat UI Enhance: Could not apply'),
+      msg(`理由: ${result}。Orca を管理者権限が必要な場所に入れている場合は、ユーザー用の場所に入れ直してください。クリックで閉じる`,
+        `Reason: ${result}. If Orca is installed in a location requiring admin rights, reinstall it in a user folder. Click to dismiss`))
   } else {
     await orca.host.call('statusBar.update', { id: 'notice', visible: false }).catch(() => {})
   }

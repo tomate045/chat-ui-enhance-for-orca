@@ -10,7 +10,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SRC_DIR = path.join(ROOT, 'src')
 const OUT_FILE = path.join(ROOT, 'assets', 'chat-ui-enhance.js')
 
-export const SCRIPT_VERSION = '2026-12-08.8'
+export const SCRIPT_VERSION = '2026-12-08.9'
 
 const MODULES = [
   'common.js',

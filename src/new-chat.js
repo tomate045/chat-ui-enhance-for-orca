@@ -1,5 +1,5 @@
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 9
+  const NEW_CHAT_REV = 10
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -14,14 +14,16 @@
     const navigationSelector = '.compact-agent-row, .terminal-tab-strip [data-tab-id]'
     const byWorktreeKey = 'cue:last-agent-by-wt'
     const lastAgentKey = 'cue:last-agent'
-    const label = '新しいチャット'
+    const newChatLabel = () => t('新しいチャット', 'New chat')
     const pen = '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M16.376 3.622a1 1 0 0 1 4.002 4.002L12.368 15.634a2 2 0 0 1-.843.497l-2.51.742a.5.5 0 0 1-.621-.621l.742-2.51a2 2 0 0 1 .497-.843z"/>'
     const icon = (size, paths) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`
     const folder = icon(14, '<path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2 2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2Z"/>')
     const plus = icon(14, '<path d="M12 5v14M5 12h14"/>')
     const folderPlus = icon(14, '<path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2 2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2ZM12 10v6m-3-3h6"/>')
     const arrow = icon(16, '<path d="M12 19V5m-7 7 7-7 7 7"/>')
-    const effortLabels = { off: 'オフ', minimal: '最小', low: '低', medium: '中', high: '高', xhigh: '最高', max: '最大', default: '既定' }
+    const effortLabelsJa = { off: 'オフ', minimal: '最小', low: '低', medium: '中', high: '高', xhigh: '最高', max: '最大', default: '既定' }
+    const effortLabelsEn = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Max', max: 'Max', default: 'Default' }
+    const effortLabels = () => (uiLang() === 'ja' ? effortLabelsJa : effortLabelsEn)
     const read = (key, fallback) => {
       try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback }
     }
@@ -42,7 +44,7 @@
         }
       } catch {}
     }
-    const error = (title = '新しいチャットを開けませんでした') => notify({ title, compact: true, autoCloseMs: 2500 })
+    const error = (title = t('新しいチャットを開けませんでした', 'Could not open new chat')) => notify({ title, compact: true, autoCloseMs: 2500 })
     const quickLaunch = () => window.__cuePrefs?.get?.('enableNewChatQuickLaunch') === true
 
     const pickUnique = (values, matches) => {
@@ -270,7 +272,7 @@
     }
     const agentName = (agent) => orca?.agentLabel?.(agent) ||
       ({ claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode', opencode2: 'OpenCode 2' })[agent] || agent
-    const titleFor = (target, agent) => [label, [...new Set([target?.repo, target?.name].filter(Boolean))].join(' / '),
+    const titleFor = (target, agent) => [newChatLabel(), [...new Set([target?.repo, target?.name].filter(Boolean))].join(' / '),
       agent && agentName(agent)].filter(Boolean).join(' · ')
 
     const activeTabAgent = (current, target) => {
@@ -448,10 +450,11 @@
     const effortChoices = (model) => {
       const entries = model?.efforts ?? model?.thinkingLevels
       if (!Array.isArray(entries)) return []
+      const labels = effortLabels()
       return entries.flatMap((entry) => {
         const value = entry?.value ?? entry?.id
         if (typeof value !== 'string' || !value) return []
-        return [{ value, label: Object.hasOwn(effortLabels, value) ? effortLabels[value] : entry.label ?? value }]
+        return [{ value, label: Object.hasOwn(labels, value) ? labels[value] : entry.label ?? value }]
       })
     }
     const savedOptions = (view) => state()?.settings?.nativeChatSessionOptions?.[view.agent]
@@ -466,9 +469,10 @@
       tab.setAttribute('data-cue-home-tab', '')
       tab.setAttribute('role', 'tab')
       tab.setAttribute('aria-selected', 'true')
-      tab.title = label
-      tab.innerHTML = `<span class="cue-home-tab-icon" aria-hidden="true"></span><span class="cue-home-tab-label">${label}</span>
-        <button type="button" class="cue-home-tab-close" aria-label="新しいチャットを閉じる">
+      const tabLabel = newChatLabel()
+      tab.title = tabLabel
+      tab.innerHTML = `<span class="cue-home-tab-icon" aria-hidden="true"></span><span class="cue-home-tab-label">${tabLabel}</span>
+        <button type="button" class="cue-home-tab-close" aria-label="${t('新しいチャットを閉じる', 'Close new chat')}">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>`
       const close = tab.querySelector('.cue-home-tab-close')
@@ -501,8 +505,8 @@
     const syncHome = (view) => {
       const { pills, root, tab, input, send, busy, switching, agent, model, effort, loading, target } = view
       const efforts = effortChoices(model)
-      const text = { worktree: target.name, agent: agent ? agentName(agent) : 'エージェント',
-        model: model?.label ?? model?.id ?? 'モデル', effort: efforts.find((entry) => entry.value === effort)?.label ?? '既定' }
+      const text = { worktree: target.name, agent: agent ? agentName(agent) : t('エージェント', 'Agent'),
+        model: model?.label ?? model?.id ?? t('モデル', 'Model'), effort: efforts.find((entry) => entry.value === effort)?.label ?? t('既定', 'Default') }
       for (const [kind, pill] of Object.entries(pills)) {
         pill.querySelector('.cue-home-pill-label').textContent = text[kind]
         pill.disabled = busy || (kind !== 'worktree' && !!switching) ||
@@ -528,7 +532,7 @@
       const empty = !input.value.trim()
       if (empty) send.dataset.empty = 'true'
       else delete send.dataset.empty
-      send.setAttribute('aria-label', empty ? '新しいチャットを開く' : '送信')
+      send.setAttribute('aria-label', empty ? t('新しいチャットを開く', 'Open new chat') : t('送信', 'Send'))
     }
     const loadModels = async (view) => {
       const generation = ++view.modelGeneration
@@ -567,7 +571,7 @@
       view.agents = options?.agents ?? []
       view.agent = options?.initial
       view.endpoint = options?.endpoint
-      if (!view.agent) error('利用できるエージェントがありません')
+      if (!view.agent) error(t('利用できるエージェントがありません', 'No available agents'))
       void loadModels(view)
     }
     const navigation = (current = state()) => [current?.activeTabId, current?.activeWorktreeId, current?.activeView]
@@ -642,8 +646,8 @@
           : effortChoices(view.model)
       const workspaceCount = entries.length
       if (kind === 'worktree' && typeof state()?.openModal === 'function') {
-        if (!isProjectWorktreeBlocked(view.target.repoId)) entries.push({ action: 'new-worktree', label: '新しいワークツリー…', icon: plus })
-        entries.push({ action: 'new-project', label: '新しいプロジェクト…', icon: folderPlus })
+        if (!isProjectWorktreeBlocked(view.target.repoId)) entries.push({ action: 'new-worktree', label: t('新しいワークツリー…', 'New worktree…'), icon: plus })
+        entries.push({ action: 'new-project', label: t('新しいプロジェクト…', 'New project…'), icon: folderPlus })
       }
       if (!entries.length) return
       const element = document.createElement('div')
@@ -702,13 +706,13 @@
       root.className = 'cue-home'
       root.setAttribute('data-cue-home', '')
       root.setAttribute('role', 'dialog')
-      root.setAttribute('aria-label', label)
+      root.setAttribute('aria-label', newChatLabel())
       const pill = (kind, logo) => `<button type="button" class="cue-home-pill" data-cue-home-picker="${kind}" aria-haspopup="menu" aria-expanded="false">${logo === undefined ? '' : `<span class="cue-home-pill-icon" aria-hidden="true">${logo}</span>`}<span class="cue-home-pill-label"></span><span class="cue-home-pill-caret" aria-hidden="true"></span></button>`
       root.innerHTML = `<div class="cue-home-panel"><div class="cue-home-inner">
-        <div class="cue-home-head"><span class="cue-home-head-icon" aria-hidden="true" hidden></span><h1 class="cue-home-title">何に取り組みましょうか？</h1></div>
-        <div class="cue-home-card"><textarea class="cue-home-input" rows="2" placeholder="メッセージを入力…" aria-label="メッセージ"></textarea>
+        <div class="cue-home-head"><span class="cue-home-head-icon" aria-hidden="true" hidden></span><h1 class="cue-home-title">${t('何に取り組みましょうか？', 'What would you like to work on?')}</h1></div>
+        <div class="cue-home-card"><textarea class="cue-home-input" rows="2" placeholder="${t('メッセージを入力…', 'Type a message…')}" aria-label="${t('メッセージ', 'Message')}"></textarea>
           <div class="cue-home-bar"><div class="cue-home-bar-left">${pill('worktree', folder)}</div>
-            <div class="cue-home-bar-right">${pill('agent', '')}${pill('model')}${pill('effort')}<button type="button" class="cue-home-send" data-empty="true" aria-label="新しいチャットを開く">${arrow}</button></div>
+            <div class="cue-home-bar-right">${pill('agent', '')}${pill('model')}${pill('effort')}<button type="button" class="cue-home-send" data-empty="true" aria-label="${t('新しいチャットを開く', 'Open new chat')}">${arrow}</button></div>
           </div>
         </div>
       </div></div>`
@@ -771,7 +775,7 @@
         sync()
         const verified = worktree(target, state())
         if (!verified) return
-        if (!options.agents.length) error('利用できるエージェントがありません')
+        if (!options.agents.length) error(t('利用できるエージェントがありません', 'No available agents'))
         else if (quickLaunch()) void launch(verified, options.immediate)
         else {
           const sameHeader = button.isConnected && (!clickedRepoId ||
@@ -804,7 +808,8 @@
       const row = document.createElement('div')
       row.className = 'cue-nc-row'
       row.setAttribute('data-cue-new-chat-top', '')
-      row.innerHTML = `<button type="button" class="cue-nc-main" aria-label="${label}"><span class="cue-nc-icon" aria-hidden="true">${icon(16, pen)}</span><span class="cue-nc-label">${label}</span><span class="cue-nc-dest"><span class="cue-nc-dest-agent" aria-hidden="true" hidden></span><span class="cue-nc-dest-wt"></span></span></button>`
+      const topLabel = newChatLabel()
+      row.innerHTML = `<button type="button" class="cue-nc-main" aria-label="${topLabel}"><span class="cue-nc-icon" aria-hidden="true">${icon(16, pen)}</span><span class="cue-nc-label">${topLabel}</span><span class="cue-nc-dest"><span class="cue-nc-dest-agent" aria-hidden="true" hidden></span><span class="cue-nc-dest-wt"></span></span></button>`
       bindButton(row.firstElementChild, true)
       return row
     }
@@ -854,7 +859,7 @@
         const main = topRow.firstElementChild
         syncMenuAria(main)
         const name = main.querySelector('.cue-nc-dest-wt')
-        const nextTitle = quickMode ? titleFor(target, agent) : label
+        const nextTitle = quickMode ? titleFor(target, agent) : newChatLabel()
         if (main.title !== nextTitle) main.title = nextTitle
         if (main.disabled !== !target) main.disabled = !target
         const dest = main.querySelector('.cue-nc-dest')
@@ -872,7 +877,7 @@
           button = document.createElement('button')
           button.type = 'button'
           button.className = 'cue-wt-newchat'
-          button.setAttribute('aria-label', label)
+          button.setAttribute('aria-label', newChatLabel())
           button.innerHTML = icon(14, pen)
           bindButton(button, true)
           pens.set(slot, button)

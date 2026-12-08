@@ -10,7 +10,7 @@
 //   7. 起動直後に使用量を 1 回取り直す（Orca が起動時に Codex の使用量を取り損ねるため）
 //   8. Chat Prompt Suggest 連携（ゴーストテキスト提案・Tab 確定・設定画面の動的モデル選択）
 (() => {
-  const VERSION = '2026-12-08.8'
+  const VERSION = '2026-12-08.9'
 
   // 画面の body ができてから動かす（このファイルは <head> の中で読み込まれるため、最初は body がない）
   const whenReady = (fn) => (document.body ? fn() : document.addEventListener('DOMContentLoaded', fn, { once: true }))
@@ -96,6 +96,17 @@
     }
     return null
   }
+
+  const uiLang = () => {
+    const raw = window.__cueHist?.orca?.store?.getState?.()?.settings?.uiLanguage
+      || document.documentElement?.lang || ''
+    const code = String(raw).trim().toLowerCase()
+    if (code && code !== 'auto') return code.startsWith('ja') ? 'ja' : 'en'
+    if (typeof location !== 'undefined' && (/^(?:about:blank|https:\/\/(?:test\.invalid|orca\.local)(?:\/|$))/.test(location.href))) return 'ja'
+    const nav = String(typeof navigator !== 'undefined' ? navigator.language || '' : '').toLowerCase()
+    return !nav || nav.startsWith('ja') ? 'ja' : 'en'
+  }
+  const t = (ja, en) => (uiLang() === 'ja' ? ja : en)
 
   const isProjectWorktreeBlocked = (repoId) => Boolean(repoId &&
     (window.__cuePrefs?.isProjectWorktreeBlocked?.(repoId) ?? pref('enableNoWorktreeMode')))
@@ -324,7 +335,7 @@
   // 3. 自分のメッセージを書き換えてやり直す（Claude・Codex のみ。Orca の巻き戻しに対応したエージェントだけ）
   //    鉛筆を押すと元の文が入力欄に入るだけで、会話はまだ消さない。送信した時点で巻き戻しを確定し、書き換えた文を送る
   //    Orca の「ここに巻き戻す」ボタンは CSS で隠し、裏で使う
-  const EDIT_REV = 19
+  const EDIT_REV = 20
   if (window.__cueEdit?.rev !== EDIT_REV) { whenReady(() => {
     window.__cueEdit?.stop?.()
     const REWIND = 'button:has(> svg.lucide-undo-2), button:has(> svg.lucide-undo2)'
@@ -335,7 +346,7 @@
     const CHAT = `${ROOT}, ${ITEM}, ${COMPOSER}`
     const EDIT_PARTS = `${CHAT}, ${EDITOR}, svg.lucide-undo-2, svg.lucide-undo2`
     const PENCIL = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-pencil size-3.5" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>'
-    const LABEL = '書き換えてやり直す'
+    const LABEL = () => t('書き換えてやり直す', 'Edit and resend')
     const editTarget = (item) => {
       const root = item?.closest(ROOT)
       const ed = root?.querySelector(EDITOR)
@@ -376,7 +387,7 @@
       const draft = ed.editor.getJSON()
       const bar = document.createElement('div')
       bar.className = 'cue-editbar'
-      bar.innerHTML = '<span>送信すると、このメッセージ以降が消えます。</span><button type="button">キャンセル</button>'
+      bar.innerHTML = `<span>${t('送信すると、このメッセージ以降が消えます。', 'Sending will remove this message and later ones.')}</span><button type="button">${t('キャンセル', 'Cancel')}</button>`
       bar.querySelector('button').onclick = () => endEdit(true)
       const box = ed.closest('[class*="rounded"][class*="border"]') || ed.parentElement
       box.parentElement.insertBefore(bar, box)
@@ -394,14 +405,14 @@
       if (!text.trim()) return
       const samePane = () => e.root.isConnected && e.root.contains(e.scope) && e.scope.contains(e.ed)
         && e.scope.dataset.nativeChatComposerScope === e.key && e.ed.getClientRects().length > 0
-      const recover = () => notify({ title: '編集文を送信できませんでした', body: text,
-        actions: [{ label: '編集文をコピー', run: () => navigator.clipboard.writeText(text) }] })
+      const recover = () => notify({ title: t('編集文を送信できませんでした', 'Could not send edited message'), body: text,
+        actions: [{ label: t('編集文をコピー', 'Copy text'), run: () => navigator.clipboard.writeText(text) }] })
       if (!samePane()) { endEdit(false); recover(); return }
       committing = true
       try {
         const item = itemById(e.root, e.id)
         const rw = item && item.querySelector(REWIND)
-        if (!rw || !e.root.contains(rw) || rw.disabled || rw.getAttribute('aria-disabled') === 'true') { notify({ title: '巻き戻せませんでした', body: 'エージェントが動いている間や、巻き戻しに対応していない会話では使えません。' }); return }
+        if (!rw || !e.root.contains(rw) || rw.disabled || rw.getAttribute('aria-disabled') === 'true') { notify({ title: t('巻き戻せませんでした', 'Could not rewind'), body: t('エージェントが動いている間や、巻き戻しに対応していない会話では使えません。', 'Unavailable while the agent is running or in unsupported chats.') }); return }
         const confirmSelector = '[role="dialog"] button, [role="alertdialog"] button, [data-state="open"] button'
         const existing = new Set([...document.querySelectorAll(confirmSelector)].filter((b) => b.offsetParent !== null))
         rw.click()
@@ -412,7 +423,7 @@
         }, 5000)
         if (editStopped || edit !== e) return
         if (!samePane() || !item.isConnected) { endEdit(false); recover(); return }
-        if (!ok || ok === 'abort') { notify({ title: '巻き戻しを確認できませんでした' }); return }
+        if (!ok || ok === 'abort') { notify({ title: t('巻き戻しを確認できませんでした', 'Could not confirm rewind') }); return }
         ok.click()
         endEdit(false)
         const removed = await waitFor(() => editStopped || !itemById(e.root, e.id) || !samePane(), 15000)
@@ -483,8 +494,9 @@
           btn.type = 'button'
           btn.className = rewind.className + ' cue-edit'
           btn.classList.remove('cue-rewind-hidden')
-          btn.setAttribute('aria-label', LABEL)
-          btn.title = LABEL
+          const label = LABEL()
+          btn.setAttribute('aria-label', label)
+          btn.title = label
           btn.innerHTML = PENCIL
           btn.addEventListener('click', (e) => {
             e.preventDefault(); e.stopPropagation()
@@ -558,7 +570,7 @@
   //      b) Orca の一覧が行だけの形 → その一覧の中
   //      c) Orca の一覧が無い（開いている会話が 0 件）→ 自前の一覧。開閉は直前の Orca の一覧の状態を引き継ぐ
   //    並びは最後に使った順。開いている会話（Orca の行）も同じ順に並べ替える（CSS の order）
-  const HIST_REV = 47
+  const HIST_REV = 48
   if (window.__cueHist?.rev !== HIST_REV) { whenReady(() => {
     const previousHistory = window.__cueHist
     previousHistory?.stop?.()
@@ -911,11 +923,11 @@
       }
       render()
       notify({
-        title: 'アーカイブしました',
+        title: t('アーカイブしました', 'Archived'),
         compact: true,
         autoCloseMs: 5000,
         actions: [{
-          label: '元に戻す',
+          label: t('元に戻す', 'Undo'),
           primary: true,
           run: () => { unarchiveSession(wid, sid, { restorePin: wasPinned }) },
         }],
@@ -931,6 +943,8 @@
       store.set(FOLD_BUCKET_KEY, [...foldedBuckets])
       render()
     }
+    const BUCKET_EN = { 'ピン留め': 'Pinned', '今日': 'Today', '昨日': 'Yesterday', '7 日以内': 'Previous 7 days', '30 日以内': 'Previous 30 days', 'それ以前': 'Older' }
+    const bucketLabel = (bucket) => (uiLang() === 'ja' ? bucket : (BUCKET_EN[bucket] || bucket))
     const dateBucket = (at, todayStart) => {
       if (!at) return 'それ以前'
       const day = 86400000
@@ -1265,7 +1279,8 @@
             }
             const isFolded = isBucketFolded(wid, b)
             const count = bucketCounts.get(b) || 0
-            setText(el, isFolded ? `${b} (${count})` : b)
+            const displayBucket = bucketLabel(b)
+            setText(el, isFolded ? `${displayBucket} (${count})` : displayBucket)
             if (el.classList.contains('cue-bucket-folded') !== isFolded) el.classList.toggle('cue-bucket-folded', isFolded)
             const expStr = String(!isFolded)
             if (el.getAttribute('aria-expanded') !== expStr) el.setAttribute('aria-expanded', expStr)
@@ -1284,7 +1299,7 @@
             box.appendChild(archSep)
           }
           const expanded = isArchiveExpanded(wid)
-          setText(archSep, `アーカイブ (${archivedSessions.length})`)
+          setText(archSep, `${t('アーカイブ', 'Archived')} (${archivedSessions.length})`)
           if (archSep.classList.contains('cue-bucket-folded') !== !expanded) archSep.classList.toggle('cue-bucket-folded', !expanded)
           const expStr = String(expanded)
           if (archSep.getAttribute('aria-expanded') !== expStr) archSep.setAttribute('aria-expanded', expStr)
@@ -1353,7 +1368,7 @@
       let timeoutId
       const isCancelled = () => timedOut || generation !== historyGeneration
       try {
-        if (!orca.open) notify({ title: '会話を開けませんでした', body: '右サイドバーの「Agent」から開いてください。' })
+        if (!orca.open) notify({ title: t('会話を開けませんでした', 'Could not open chat'), body: t('右サイドバーの「Agent」から開いてください。', 'Open it from the Agent panel in the right sidebar.') })
         else {
           // 20 秒で待つのをやめる（次の操作ができるように）。Orca 側が後から開いても、開くのは同じ ID の会話
           const activeWorktree = () => { try { return orca.store?.getState?.()?.activeWorktreeId } catch { return undefined } }
@@ -1371,9 +1386,9 @@
               if (state && state.activeWorktreeId === initial && initial !== wid) state.setActiveWorktree(wid)
             } catch {}
           }
-          if (r === 'timeout') notify({ title: '会話を開いています', body: 'Orca からの応答を待っています。開かなければ、右サイドバーの「Agent」から開いてください。' })
-          else if (r === 'gone') notify({ title: '会話を開けませんでした', body: 'この会話は見つかりませんでした。' })
-          else if (r !== true) notify({ title: '会話を開けませんでした', body: '右サイドバーの「Agent」から開いてください。' })
+          if (r === 'timeout') notify({ title: t('会話を開いています', 'Opening chat'), body: t('Orca からの応答を待っています。開かなければ、右サイドバーの「Agent」から開いてください。', 'Waiting for Orca. If it does not open, use the Agent panel in the right sidebar.') })
+          else if (r === 'gone') notify({ title: t('会話を開けませんでした', 'Could not open chat'), body: t('この会話は見つかりませんでした。', 'This chat could not be found.') })
+          else if (r !== true) notify({ title: t('会話を開けませんでした', 'Could not open chat'), body: t('右サイドバーの「Agent」から開いてください。', 'Open it from the Agent panel in the right sidebar.') })
         }
       } finally {
         clearTimeout(timeoutId)
@@ -1421,7 +1436,7 @@
     const confirmDelete = (title) => new Promise((resolve) => {
       cancelModal?.()
       const wrap = document.createElement('div'); wrap.className = 'cue-confirm'
-      wrap.innerHTML = '<div class="cue-confirm-box" role="alertdialog" aria-modal="true"><div class="cue-confirm-title">この会話を削除しますか？</div><div class="cue-confirm-name"></div><div class="cue-confirm-body">元に戻せません。</div><div class="cue-confirm-actions"><button type="button" class="cue-confirm-cancel">キャンセル</button><button type="button" class="cue-confirm-ok">削除</button></div></div>'
+      wrap.innerHTML = `<div class="cue-confirm-box" role="alertdialog" aria-modal="true"><div class="cue-confirm-title">${t('この会話を削除しますか？', 'Delete this chat?')}</div><div class="cue-confirm-name"></div><div class="cue-confirm-body">${t('元に戻せません。', 'This cannot be undone.')}</div><div class="cue-confirm-actions"><button type="button" class="cue-confirm-cancel">${t('キャンセル', 'Cancel')}</button><button type="button" class="cue-confirm-ok">${t('削除', 'Delete')}</button></div></div>`
       wrap.querySelector('.cue-confirm-name').textContent = title
       const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false) } }
       const done = (v) => {
@@ -1453,14 +1468,14 @@
         if (!historyStopped) render()
       } catch (e) {
         const fixed = ['group', 'home', 'workers'].includes(e.message)
-        if (!historyStopped) notify({ title: '会話を削除できませんでした', body: fixed ? 'この会話は Orca の仕組み上、削除できません。' : '右サイドバーの「Agent」から削除してください。' })
+        if (!historyStopped) notify({ title: t('会話を削除できませんでした', 'Could not delete chat'), body: fixed ? t('この会話は Orca の仕組み上、削除できません。', 'This chat cannot be deleted in Orca.') : t('右サイドバーの「Agent」から削除してください。', 'Delete it from the Agent panel in the right sidebar.') })
       }
       scheduleFetch(800)
     }
     const promptRename = (currentTitle) => new Promise((resolve) => {
       cancelModal?.()
       const wrap = document.createElement('div'); wrap.className = 'cue-confirm'
-      wrap.innerHTML = '<div class="cue-confirm-box" role="dialog" aria-modal="true"><div class="cue-confirm-title">会話の名前を変更</div><input type="text" class="cue-rename-input"><div class="cue-confirm-actions"><button type="button" class="cue-confirm-cancel">キャンセル</button><button type="button" class="cue-rename-ok">保存</button></div></div>'
+      wrap.innerHTML = `<div class="cue-confirm-box" role="dialog" aria-modal="true"><div class="cue-confirm-title">${t('会話の名前を変更', 'Rename chat')}</div><input type="text" class="cue-rename-input"><div class="cue-confirm-actions"><button type="button" class="cue-confirm-cancel">${t('キャンセル', 'Cancel')}</button><button type="button" class="cue-rename-ok">${t('保存', 'Save')}</button></div></div>`
       const input = wrap.querySelector('.cue-rename-input')
       input.value = currentTitle || ''
       const key = (e) => {
@@ -1503,7 +1518,7 @@
         } catch {}
         if (!historyStopped) render()
       } catch {
-        if (!historyStopped) notify({ title: '名前を変更できませんでした', body: 'タブのタイトルをダブルクリックして変更してください。' })
+        if (!historyStopped) notify({ title: t('名前を変更できませんでした', 'Could not rename chat'), body: t('タブのタイトルをダブルクリックして変更してください。', 'Double-click the tab title to rename it.') })
       }
       scheduleFetch(800)
     }
@@ -1609,15 +1624,17 @@
       const menuBtn = document.createElement('button')
       menuBtn.type = 'button'
       menuBtn.className = 'cue-row-btn cue-row-menu'
-      menuBtn.setAttribute('aria-label', '会話メニュー')
-      menuBtn.title = '会話メニュー'
+      const menuLabel = t('会話メニュー', 'Chat menu')
+      menuBtn.setAttribute('aria-label', menuLabel)
+      menuBtn.title = menuLabel
       menuBtn.innerHTML = MORE_ICON
       if (mode === 'open') {
         const closeBtn = document.createElement('button')
         closeBtn.type = 'button'
         closeBtn.className = 'cue-row-btn cue-row-close'
-        closeBtn.setAttribute('aria-label', 'タブを閉じる')
-        closeBtn.title = 'タブを閉じる'
+        const closeLabel = t('タブを閉じる', 'Close tab')
+        closeBtn.setAttribute('aria-label', closeLabel)
+        closeBtn.title = closeLabel
         closeBtn.innerHTML = CLOSE_ICON
         wrap.replaceChildren(menuBtn, closeBtn)
       } else {
@@ -1663,38 +1680,38 @@
       const archived = !!(wid && isArchived(wid, s.id))
       const primaryActions = [], closeAndArchive = [], rename = [], deleteItems = []
       if (archived) {
-        primaryActions.push(menuItem('cue-ctx-unarchive', UNARCHIVE_ICON, 'アーカイブを解除', () => unarchiveSession(wid, s.id)))
+        primaryActions.push(menuItem('cue-ctx-unarchive', UNARCHIVE_ICON, t('アーカイブを解除', 'Unarchive'), () => unarchiveSession(wid, s.id)))
       } else if (wid) {
         const pinned = isPinned(wid, s.id)
-        primaryActions.push(menuItem('cue-ctx-pin', PIN_ICON, pinned ? 'ピン留めを解除' : 'ピン留め', () => togglePin(wid, s.id)))
+        primaryActions.push(menuItem('cue-ctx-pin', PIN_ICON, pinned ? t('ピン留めを解除', 'Unpin') : t('ピン留め', 'Pin'), () => togglePin(wid, s.id)))
       }
       if (s.title) {
-        primaryActions.push(menuItem('cue-ctx-copy', COPY_ICON, 'タイトルをコピー', () => {
+        primaryActions.push(menuItem('cue-ctx-copy', COPY_ICON, t('タイトルをコピー', 'Copy title'), () => {
           const writer = navigator.clipboard?.writeText
           if (typeof writer !== 'function') {
-            notify({ title: 'コピーに失敗しました', compact: true, autoCloseMs: 2500 })
+            notify({ title: t('コピーに失敗しました', 'Failed to copy'), compact: true, autoCloseMs: 2500 })
             return
           }
           Promise.resolve(writer.call(navigator.clipboard, s.title)).then(
-            () => { if (!historyStopped) notify({ title: 'タイトルをコピーしました', compact: true, autoCloseMs: 2000 }) },
-            () => { if (!historyStopped) notify({ title: 'コピーに失敗しました', compact: true, autoCloseMs: 2500 }) }
+            () => { if (!historyStopped) notify({ title: t('タイトルをコピーしました', 'Copied title'), compact: true, autoCloseMs: 2000 }) },
+            () => { if (!historyStopped) notify({ title: t('コピーに失敗しました', 'Failed to copy'), compact: true, autoCloseMs: 2500 }) }
           )
         }))
       }
       if (!archived && openTabId) {
         const st = orca.store?.getState?.()
         if (typeof st?.closeUnifiedTab === 'function' || typeof st?.closeTab === 'function') {
-          closeAndArchive.push(menuItem('cue-ctx-close', CLOSE_ICON, 'タブを閉じる', () => closeSessionTab(openTabId)))
+          closeAndArchive.push(menuItem('cue-ctx-close', CLOSE_ICON, t('タブを閉じる', 'Close tab'), () => closeSessionTab(openTabId)))
         }
       }
       if (!archived && wid) {
-        closeAndArchive.push(menuItem('cue-ctx-archive', ARCHIVE_ICON, 'アーカイブ', () => archiveSession(wid, s.id, openTabId)))
+        closeAndArchive.push(menuItem('cue-ctx-archive', ARCHIVE_ICON, t('アーカイブ', 'Archive'), () => archiveSession(wid, s.id, openTabId)))
       }
       if (!archived && orca.renameSession && s.hostId) {
-        rename.push(menuItem('cue-ctx-rename', PENCIL_ICON, 'タイトルを変更', () => renameSessionItem(s)))
+        rename.push(menuItem('cue-ctx-rename', PENCIL_ICON, t('タイトルを変更', 'Rename'), () => renameSessionItem(s)))
       }
       if (orca.deleteSession && s.hostId) {
-        deleteItems.push(menuItem('cue-ctx-danger', TRASH, 'この会話を削除', () => removeSession(s)))
+        deleteItems.push(menuItem('cue-ctx-danger', TRASH, t('この会話を削除', 'Delete chat'), () => removeSession(s)))
       }
       appendMenuGroups(m, [primaryActions, closeAndArchive, rename, deleteItems])
       if (!m.childElementCount) return
@@ -1896,17 +1913,17 @@
     } }
   }) }
   // 8. 左カラムのセッション検索に SQLite の部分一致を加える。
-  const VAULT_SEARCH_REV = 4
+  const VAULT_SEARCH_REV = 5
   if (window.__cueVaultSearch?.rev !== VAULT_SEARCH_REV) { whenReady(() => {
     window.__cueVaultSearch?.stop?.()
 
     const shellSelector = '[data-sidebar-content-shell]'
     const viewportSelector = '[data-sidebar-content-viewport]'
     const nativeSearchSelector = 'button:has(> .lucide-search)'
-    const scopes = [['all', '全て'], ['project', 'プロジェクト'], ['workspace', 'ワークスペース']]
+    const getScopes = () => [['all', t('全て', 'All')], ['project', t('プロジェクト', 'Project')], ['workspace', t('ワークスペース', 'Workspace')]]
     const localHost = 'local'
     const hasCjk = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff60]/
-    const formatDate = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    const formatDate = (date) => new Intl.DateTimeFormat(uiLang() === 'ja' ? 'ja-JP' : 'en-US', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
     const state = () => window.__cueHist?.orca?.store?.getState?.()
     const pathKey = (value) => (value || '').replace(/\\/g, '/').replace(/(.)\/+$/, '$1').toLowerCase()
     const hostOf = (entry) => entry.executionHostId || entry.hostId || localHost
@@ -2101,10 +2118,10 @@
       searchSvg.setAttribute('height', '16')
       const input = append(box, 'input', 'cue-vs-input')
       input.type = 'text'
-      input.placeholder = '検索'
+      input.placeholder = t('検索', 'Search')
       input.autocomplete = 'off'
       input.spellcheck = false
-      input.setAttribute('aria-label', 'セッションを検索')
+      input.setAttribute('aria-label', t('セッションを検索', 'Search sessions'))
       input.setAttribute('role', 'combobox')
       input.setAttribute('aria-autocomplete', 'list')
       input.setAttribute('aria-controls', id)
@@ -2112,15 +2129,15 @@
       const clear = append(box, 'button', 'cue-vs-clear')
       clear.type = 'button'
       clear.hidden = true
-      clear.title = '検索をクリア'
+      clear.title = t('検索をクリア', 'Clear search')
       clear.setAttribute('aria-label', clear.title)
       icon(clear, 'm6 6 12 12M18 6 6 18')
       const panel = append(null, 'div', 'cue-vs-panel')
       panel.hidden = true
       const scopeGroup = append(panel, 'div', 'cue-vs-scope')
       scopeGroup.setAttribute('role', 'radiogroup')
-      scopeGroup.setAttribute('aria-label', '検索範囲')
-      const scopeButtons = scopes.map(([value, label]) => {
+      scopeGroup.setAttribute('aria-label', t('検索範囲', 'Search scope'))
+      const scopeButtons = getScopes().map(([value, label]) => {
         const button = append(scopeGroup, 'button', 'cue-vs-scope-btn', label)
         button.type = 'button'
         button.dataset.scope = value
@@ -2140,7 +2157,7 @@
       const results = append(panel, 'div', 'cue-vs-results')
       results.id = id
       results.setAttribute('role', 'listbox')
-      results.setAttribute('aria-label', '検索結果')
+      results.setAttribute('aria-label', t('検索結果', 'Search results'))
       const header = append(results, 'div', 'cue-vs-header')
       header.setAttribute('role', 'status')
 
@@ -2232,12 +2249,12 @@
           } else if (hit.resumeCommand) {
             if (window.api?.ui?.writeClipboardText) await window.api.ui.writeClipboardText(hit.resumeCommand)
             else await navigator.clipboard.writeText(hit.resumeCommand)
-            if (active) toast('再開コマンドをコピーしました')
+            if (active) toast(t('再開コマンドをコピーしました', 'Copied resume command'))
             return
           }
-          toast('セッションを開けませんでした')
+          toast(t('セッションを開けませんでした', 'Could not open session'))
         } catch {
-          if (active) toast('セッションを開けませんでした')
+          if (active) toast(t('セッションを開けませんでした', 'Could not open session'))
         } finally {
           opening = false
         }
@@ -2259,10 +2276,10 @@
         const previous = renderedHits[selected]
         results.replaceChildren(header)
         results.setAttribute('aria-busy', String(loading))
-        header.textContent = loading ? '検索中…' : hits.length ? hits.length + ' 件の結果' : ''
+        header.textContent = loading ? t('検索中…', 'Searching…') : hits.length ? t(hits.length + ' 件の結果', hits.length + (hits.length === 1 ? ' result' : ' results')) : ''
         renderedHits = hits
         if (!loading && !hits.length) {
-          append(results, 'div', 'cue-vs-empty', failed ? '検索できませんでした' : '一致するセッションがありません')
+          append(results, 'div', 'cue-vs-empty', failed ? t('検索できませんでした', 'Search failed') : t('一致するセッションがありません', 'No matching sessions'))
         }
         rows = hits.map((hit, index) => {
           const row = append(results, 'button', 'cue-vs-row')
@@ -2278,10 +2295,10 @@
           const badge = append(top, 'span', 'cue-vs-agent', shortName)
           badge.title = name
           badge.setAttribute('aria-label', name)
-          const title = hit.title || hit.sessionId || '無題のセッション'
+          const title = hit.title || hit.sessionId || t('無題のセッション', 'Untitled session')
           append(top, 'span', 'cue-vs-title', title).title = title
           const date = new Date(hit.updatedAt)
-          append(top, 'span', 'cue-vs-time', hit.updatedAt && Number.isFinite(date.getTime()) ? formatDate.format(date) : '')
+          append(top, 'span', 'cue-vs-time', hit.updatedAt && Number.isFinite(date.getTime()) ? formatDate(date) : '')
           if (typeof hit.snippet === 'string' && hit.snippet) {
             highlight(append(row, 'div', 'cue-vs-snippet'), hit.snippet, terms)
           }
@@ -2511,7 +2528,7 @@
     else applyPref()
   }) }
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 9
+  const NEW_CHAT_REV = 10
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -2526,14 +2543,16 @@
     const navigationSelector = '.compact-agent-row, .terminal-tab-strip [data-tab-id]'
     const byWorktreeKey = 'cue:last-agent-by-wt'
     const lastAgentKey = 'cue:last-agent'
-    const label = '新しいチャット'
+    const newChatLabel = () => t('新しいチャット', 'New chat')
     const pen = '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M16.376 3.622a1 1 0 0 1 4.002 4.002L12.368 15.634a2 2 0 0 1-.843.497l-2.51.742a.5.5 0 0 1-.621-.621l.742-2.51a2 2 0 0 1 .497-.843z"/>'
     const icon = (size, paths) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`
     const folder = icon(14, '<path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2 2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2Z"/>')
     const plus = icon(14, '<path d="M12 5v14M5 12h14"/>')
     const folderPlus = icon(14, '<path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2 2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2ZM12 10v6m-3-3h6"/>')
     const arrow = icon(16, '<path d="M12 19V5m-7 7 7-7 7 7"/>')
-    const effortLabels = { off: 'オフ', minimal: '最小', low: '低', medium: '中', high: '高', xhigh: '最高', max: '最大', default: '既定' }
+    const effortLabelsJa = { off: 'オフ', minimal: '最小', low: '低', medium: '中', high: '高', xhigh: '最高', max: '最大', default: '既定' }
+    const effortLabelsEn = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Max', max: 'Max', default: 'Default' }
+    const effortLabels = () => (uiLang() === 'ja' ? effortLabelsJa : effortLabelsEn)
     const read = (key, fallback) => {
       try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback }
     }
@@ -2554,7 +2573,7 @@
         }
       } catch {}
     }
-    const error = (title = '新しいチャットを開けませんでした') => notify({ title, compact: true, autoCloseMs: 2500 })
+    const error = (title = t('新しいチャットを開けませんでした', 'Could not open new chat')) => notify({ title, compact: true, autoCloseMs: 2500 })
     const quickLaunch = () => window.__cuePrefs?.get?.('enableNewChatQuickLaunch') === true
 
     const pickUnique = (values, matches) => {
@@ -2782,7 +2801,7 @@
     }
     const agentName = (agent) => orca?.agentLabel?.(agent) ||
       ({ claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode', opencode2: 'OpenCode 2' })[agent] || agent
-    const titleFor = (target, agent) => [label, [...new Set([target?.repo, target?.name].filter(Boolean))].join(' / '),
+    const titleFor = (target, agent) => [newChatLabel(), [...new Set([target?.repo, target?.name].filter(Boolean))].join(' / '),
       agent && agentName(agent)].filter(Boolean).join(' · ')
 
     const activeTabAgent = (current, target) => {
@@ -2960,10 +2979,11 @@
     const effortChoices = (model) => {
       const entries = model?.efforts ?? model?.thinkingLevels
       if (!Array.isArray(entries)) return []
+      const labels = effortLabels()
       return entries.flatMap((entry) => {
         const value = entry?.value ?? entry?.id
         if (typeof value !== 'string' || !value) return []
-        return [{ value, label: Object.hasOwn(effortLabels, value) ? effortLabels[value] : entry.label ?? value }]
+        return [{ value, label: Object.hasOwn(labels, value) ? labels[value] : entry.label ?? value }]
       })
     }
     const savedOptions = (view) => state()?.settings?.nativeChatSessionOptions?.[view.agent]
@@ -2978,9 +2998,10 @@
       tab.setAttribute('data-cue-home-tab', '')
       tab.setAttribute('role', 'tab')
       tab.setAttribute('aria-selected', 'true')
-      tab.title = label
-      tab.innerHTML = `<span class="cue-home-tab-icon" aria-hidden="true"></span><span class="cue-home-tab-label">${label}</span>
-        <button type="button" class="cue-home-tab-close" aria-label="新しいチャットを閉じる">
+      const tabLabel = newChatLabel()
+      tab.title = tabLabel
+      tab.innerHTML = `<span class="cue-home-tab-icon" aria-hidden="true"></span><span class="cue-home-tab-label">${tabLabel}</span>
+        <button type="button" class="cue-home-tab-close" aria-label="${t('新しいチャットを閉じる', 'Close new chat')}">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>`
       const close = tab.querySelector('.cue-home-tab-close')
@@ -3013,8 +3034,8 @@
     const syncHome = (view) => {
       const { pills, root, tab, input, send, busy, switching, agent, model, effort, loading, target } = view
       const efforts = effortChoices(model)
-      const text = { worktree: target.name, agent: agent ? agentName(agent) : 'エージェント',
-        model: model?.label ?? model?.id ?? 'モデル', effort: efforts.find((entry) => entry.value === effort)?.label ?? '既定' }
+      const text = { worktree: target.name, agent: agent ? agentName(agent) : t('エージェント', 'Agent'),
+        model: model?.label ?? model?.id ?? t('モデル', 'Model'), effort: efforts.find((entry) => entry.value === effort)?.label ?? t('既定', 'Default') }
       for (const [kind, pill] of Object.entries(pills)) {
         pill.querySelector('.cue-home-pill-label').textContent = text[kind]
         pill.disabled = busy || (kind !== 'worktree' && !!switching) ||
@@ -3040,7 +3061,7 @@
       const empty = !input.value.trim()
       if (empty) send.dataset.empty = 'true'
       else delete send.dataset.empty
-      send.setAttribute('aria-label', empty ? '新しいチャットを開く' : '送信')
+      send.setAttribute('aria-label', empty ? t('新しいチャットを開く', 'Open new chat') : t('送信', 'Send'))
     }
     const loadModels = async (view) => {
       const generation = ++view.modelGeneration
@@ -3079,7 +3100,7 @@
       view.agents = options?.agents ?? []
       view.agent = options?.initial
       view.endpoint = options?.endpoint
-      if (!view.agent) error('利用できるエージェントがありません')
+      if (!view.agent) error(t('利用できるエージェントがありません', 'No available agents'))
       void loadModels(view)
     }
     const navigation = (current = state()) => [current?.activeTabId, current?.activeWorktreeId, current?.activeView]
@@ -3154,8 +3175,8 @@
           : effortChoices(view.model)
       const workspaceCount = entries.length
       if (kind === 'worktree' && typeof state()?.openModal === 'function') {
-        if (!isProjectWorktreeBlocked(view.target.repoId)) entries.push({ action: 'new-worktree', label: '新しいワークツリー…', icon: plus })
-        entries.push({ action: 'new-project', label: '新しいプロジェクト…', icon: folderPlus })
+        if (!isProjectWorktreeBlocked(view.target.repoId)) entries.push({ action: 'new-worktree', label: t('新しいワークツリー…', 'New worktree…'), icon: plus })
+        entries.push({ action: 'new-project', label: t('新しいプロジェクト…', 'New project…'), icon: folderPlus })
       }
       if (!entries.length) return
       const element = document.createElement('div')
@@ -3214,13 +3235,13 @@
       root.className = 'cue-home'
       root.setAttribute('data-cue-home', '')
       root.setAttribute('role', 'dialog')
-      root.setAttribute('aria-label', label)
+      root.setAttribute('aria-label', newChatLabel())
       const pill = (kind, logo) => `<button type="button" class="cue-home-pill" data-cue-home-picker="${kind}" aria-haspopup="menu" aria-expanded="false">${logo === undefined ? '' : `<span class="cue-home-pill-icon" aria-hidden="true">${logo}</span>`}<span class="cue-home-pill-label"></span><span class="cue-home-pill-caret" aria-hidden="true"></span></button>`
       root.innerHTML = `<div class="cue-home-panel"><div class="cue-home-inner">
-        <div class="cue-home-head"><span class="cue-home-head-icon" aria-hidden="true" hidden></span><h1 class="cue-home-title">何に取り組みましょうか？</h1></div>
-        <div class="cue-home-card"><textarea class="cue-home-input" rows="2" placeholder="メッセージを入力…" aria-label="メッセージ"></textarea>
+        <div class="cue-home-head"><span class="cue-home-head-icon" aria-hidden="true" hidden></span><h1 class="cue-home-title">${t('何に取り組みましょうか？', 'What would you like to work on?')}</h1></div>
+        <div class="cue-home-card"><textarea class="cue-home-input" rows="2" placeholder="${t('メッセージを入力…', 'Type a message…')}" aria-label="${t('メッセージ', 'Message')}"></textarea>
           <div class="cue-home-bar"><div class="cue-home-bar-left">${pill('worktree', folder)}</div>
-            <div class="cue-home-bar-right">${pill('agent', '')}${pill('model')}${pill('effort')}<button type="button" class="cue-home-send" data-empty="true" aria-label="新しいチャットを開く">${arrow}</button></div>
+            <div class="cue-home-bar-right">${pill('agent', '')}${pill('model')}${pill('effort')}<button type="button" class="cue-home-send" data-empty="true" aria-label="${t('新しいチャットを開く', 'Open new chat')}">${arrow}</button></div>
           </div>
         </div>
       </div></div>`
@@ -3283,7 +3304,7 @@
         sync()
         const verified = worktree(target, state())
         if (!verified) return
-        if (!options.agents.length) error('利用できるエージェントがありません')
+        if (!options.agents.length) error(t('利用できるエージェントがありません', 'No available agents'))
         else if (quickLaunch()) void launch(verified, options.immediate)
         else {
           const sameHeader = button.isConnected && (!clickedRepoId ||
@@ -3316,7 +3337,8 @@
       const row = document.createElement('div')
       row.className = 'cue-nc-row'
       row.setAttribute('data-cue-new-chat-top', '')
-      row.innerHTML = `<button type="button" class="cue-nc-main" aria-label="${label}"><span class="cue-nc-icon" aria-hidden="true">${icon(16, pen)}</span><span class="cue-nc-label">${label}</span><span class="cue-nc-dest"><span class="cue-nc-dest-agent" aria-hidden="true" hidden></span><span class="cue-nc-dest-wt"></span></span></button>`
+      const topLabel = newChatLabel()
+      row.innerHTML = `<button type="button" class="cue-nc-main" aria-label="${topLabel}"><span class="cue-nc-icon" aria-hidden="true">${icon(16, pen)}</span><span class="cue-nc-label">${topLabel}</span><span class="cue-nc-dest"><span class="cue-nc-dest-agent" aria-hidden="true" hidden></span><span class="cue-nc-dest-wt"></span></span></button>`
       bindButton(row.firstElementChild, true)
       return row
     }
@@ -3366,7 +3388,7 @@
         const main = topRow.firstElementChild
         syncMenuAria(main)
         const name = main.querySelector('.cue-nc-dest-wt')
-        const nextTitle = quickMode ? titleFor(target, agent) : label
+        const nextTitle = quickMode ? titleFor(target, agent) : newChatLabel()
         if (main.title !== nextTitle) main.title = nextTitle
         if (main.disabled !== !target) main.disabled = !target
         const dest = main.querySelector('.cue-nc-dest')
@@ -3384,7 +3406,7 @@
           button = document.createElement('button')
           button.type = 'button'
           button.className = 'cue-wt-newchat'
-          button.setAttribute('aria-label', label)
+          button.setAttribute('aria-label', newChatLabel())
           button.innerHTML = icon(14, pen)
           bindButton(button, true)
           pens.set(slot, button)
@@ -3696,11 +3718,13 @@
   }) }
   // 6. 設定画面の「使用量の表示形式」の横に「Chat UI Enhance の表示にする」ボタンを置く
   //    押すと、5. が読み取る印付きの書式を設定欄に入れる（元に戻すときは Orca の「リセット」）
-  const FMT_REV = 6
+  const FMT_REV = 7
   if (window.__cueFmt?.rev !== FMT_REV) { whenReady(() => {
     window.__cueFmt?.stop?.()
     document.querySelectorAll('.cue-fmt-btn').forEach((el) => el.remove())
-    const TEMPLATE = '«CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]'
+    const TEMPLATE_JA = '«CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]'
+    const TEMPLATE_EN = '«CUE»[ 5h={5h}][@({5h.reset})][ 7d={7d}][@({7d.reset})][ Fable={fable}][ 30d={30d}]'
+    const currentTemplate = () => (uiLang() === 'ja' ? TEMPLATE_JA : TEMPLATE_EN)
     const setValue = (input, v) => {
       const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
       Object.getOwnPropertyDescriptor(proto, 'value').set.call(input, v)
@@ -3724,11 +3748,14 @@
         btn = document.createElement('button')
         btn.type = 'button'
         btn.className = 'cue-fmt-btn ' + (reset ? reset.className : '')
-        btn.addEventListener('click', () => { setValue(input, TEMPLATE); decorate() })
+        btn.addEventListener('click', () => { setValue(input, currentTemplate()); decorate() })
         if (reset) reset.before(btn); else input.parentElement.after(btn)
       }
-      const on = input.value.trim() === TEMPLATE
-      const label = on ? 'Chat UI Enhance の表示を使用中' : 'Chat UI Enhance の表示にする'
+      const val = input.value.trim()
+      const on = val === TEMPLATE_JA || val === TEMPLATE_EN
+      const label = on
+        ? t('Chat UI Enhance の表示を使用中', 'Using Chat UI Enhance format')
+        : t('Chat UI Enhance の表示にする', 'Use Chat UI Enhance format')
       if (btn.textContent !== label) btn.textContent = label
       btn.disabled = on
     }
@@ -4594,7 +4621,7 @@
     if (body) { const b = document.createElement('div'); b.className = 'cue-toast-body'; b.textContent = body; el.appendChild(b) }
     if (!compact || actions.length > 0) {
       const row = document.createElement('div'); row.className = 'cue-toast-actions'
-      for (const a of [{ label: '閉じる' }, ...actions]) {
+      for (const a of [{ label: t('閉じる', 'Close') }, ...actions]) {
         const btn = document.createElement('button')
         btn.type = 'button'; btn.textContent = a.label
         if (a.primary) btn.dataset.primary = ''

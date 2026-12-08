@@ -1,15 +1,15 @@
   // 8. 左カラムのセッション検索に SQLite の部分一致を加える。
-  const VAULT_SEARCH_REV = 4
+  const VAULT_SEARCH_REV = 5
   if (window.__cueVaultSearch?.rev !== VAULT_SEARCH_REV) { whenReady(() => {
     window.__cueVaultSearch?.stop?.()
 
     const shellSelector = '[data-sidebar-content-shell]'
     const viewportSelector = '[data-sidebar-content-viewport]'
     const nativeSearchSelector = 'button:has(> .lucide-search)'
-    const scopes = [['all', '全て'], ['project', 'プロジェクト'], ['workspace', 'ワークスペース']]
+    const getScopes = () => [['all', t('全て', 'All')], ['project', t('プロジェクト', 'Project')], ['workspace', t('ワークスペース', 'Workspace')]]
     const localHost = 'local'
     const hasCjk = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff60]/
-    const formatDate = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    const formatDate = (date) => new Intl.DateTimeFormat(uiLang() === 'ja' ? 'ja-JP' : 'en-US', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
     const state = () => window.__cueHist?.orca?.store?.getState?.()
     const pathKey = (value) => (value || '').replace(/\\/g, '/').replace(/(.)\/+$/, '$1').toLowerCase()
     const hostOf = (entry) => entry.executionHostId || entry.hostId || localHost
@@ -204,10 +204,10 @@
       searchSvg.setAttribute('height', '16')
       const input = append(box, 'input', 'cue-vs-input')
       input.type = 'text'
-      input.placeholder = '検索'
+      input.placeholder = t('検索', 'Search')
       input.autocomplete = 'off'
       input.spellcheck = false
-      input.setAttribute('aria-label', 'セッションを検索')
+      input.setAttribute('aria-label', t('セッションを検索', 'Search sessions'))
       input.setAttribute('role', 'combobox')
       input.setAttribute('aria-autocomplete', 'list')
       input.setAttribute('aria-controls', id)
@@ -215,15 +215,15 @@
       const clear = append(box, 'button', 'cue-vs-clear')
       clear.type = 'button'
       clear.hidden = true
-      clear.title = '検索をクリア'
+      clear.title = t('検索をクリア', 'Clear search')
       clear.setAttribute('aria-label', clear.title)
       icon(clear, 'm6 6 12 12M18 6 6 18')
       const panel = append(null, 'div', 'cue-vs-panel')
       panel.hidden = true
       const scopeGroup = append(panel, 'div', 'cue-vs-scope')
       scopeGroup.setAttribute('role', 'radiogroup')
-      scopeGroup.setAttribute('aria-label', '検索範囲')
-      const scopeButtons = scopes.map(([value, label]) => {
+      scopeGroup.setAttribute('aria-label', t('検索範囲', 'Search scope'))
+      const scopeButtons = getScopes().map(([value, label]) => {
         const button = append(scopeGroup, 'button', 'cue-vs-scope-btn', label)
         button.type = 'button'
         button.dataset.scope = value
@@ -243,7 +243,7 @@
       const results = append(panel, 'div', 'cue-vs-results')
       results.id = id
       results.setAttribute('role', 'listbox')
-      results.setAttribute('aria-label', '検索結果')
+      results.setAttribute('aria-label', t('検索結果', 'Search results'))
       const header = append(results, 'div', 'cue-vs-header')
       header.setAttribute('role', 'status')
 
@@ -335,12 +335,12 @@
           } else if (hit.resumeCommand) {
             if (window.api?.ui?.writeClipboardText) await window.api.ui.writeClipboardText(hit.resumeCommand)
             else await navigator.clipboard.writeText(hit.resumeCommand)
-            if (active) toast('再開コマンドをコピーしました')
+            if (active) toast(t('再開コマンドをコピーしました', 'Copied resume command'))
             return
           }
-          toast('セッションを開けませんでした')
+          toast(t('セッションを開けませんでした', 'Could not open session'))
         } catch {
-          if (active) toast('セッションを開けませんでした')
+          if (active) toast(t('セッションを開けませんでした', 'Could not open session'))
         } finally {
           opening = false
         }
@@ -362,10 +362,10 @@
         const previous = renderedHits[selected]
         results.replaceChildren(header)
         results.setAttribute('aria-busy', String(loading))
-        header.textContent = loading ? '検索中…' : hits.length ? hits.length + ' 件の結果' : ''
+        header.textContent = loading ? t('検索中…', 'Searching…') : hits.length ? t(hits.length + ' 件の結果', hits.length + (hits.length === 1 ? ' result' : ' results')) : ''
         renderedHits = hits
         if (!loading && !hits.length) {
-          append(results, 'div', 'cue-vs-empty', failed ? '検索できませんでした' : '一致するセッションがありません')
+          append(results, 'div', 'cue-vs-empty', failed ? t('検索できませんでした', 'Search failed') : t('一致するセッションがありません', 'No matching sessions'))
         }
         rows = hits.map((hit, index) => {
           const row = append(results, 'button', 'cue-vs-row')
@@ -381,10 +381,10 @@
           const badge = append(top, 'span', 'cue-vs-agent', shortName)
           badge.title = name
           badge.setAttribute('aria-label', name)
-          const title = hit.title || hit.sessionId || '無題のセッション'
+          const title = hit.title || hit.sessionId || t('無題のセッション', 'Untitled session')
           append(top, 'span', 'cue-vs-title', title).title = title
           const date = new Date(hit.updatedAt)
-          append(top, 'span', 'cue-vs-time', hit.updatedAt && Number.isFinite(date.getTime()) ? formatDate.format(date) : '')
+          append(top, 'span', 'cue-vs-time', hit.updatedAt && Number.isFinite(date.getTime()) ? formatDate(date) : '')
           if (typeof hit.snippet === 'string' && hit.snippet) {
             highlight(append(row, 'div', 'cue-vs-snippet'), hit.snippet, terms)
           }

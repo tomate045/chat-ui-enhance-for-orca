@@ -10,7 +10,7 @@
   //      b) Orca の一覧が行だけの形 → その一覧の中
   //      c) Orca の一覧が無い（開いている会話が 0 件）→ 自前の一覧。開閉は直前の Orca の一覧の状態を引き継ぐ
   //    並びは最後に使った順。開いている会話（Orca の行）も同じ順に並べ替える（CSS の order）
-  const HIST_REV = 47
+  const HIST_REV = 48
   if (window.__cueHist?.rev !== HIST_REV) { whenReady(() => {
     const previousHistory = window.__cueHist
     previousHistory?.stop?.()
@@ -363,11 +363,11 @@
       }
       render()
       notify({
-        title: 'アーカイブしました',
+        title: t('アーカイブしました', 'Archived'),
         compact: true,
         autoCloseMs: 5000,
         actions: [{
-          label: '元に戻す',
+          label: t('元に戻す', 'Undo'),
           primary: true,
           run: () => { unarchiveSession(wid, sid, { restorePin: wasPinned }) },
         }],
@@ -383,6 +383,8 @@
       store.set(FOLD_BUCKET_KEY, [...foldedBuckets])
       render()
     }
+    const BUCKET_EN = { 'ピン留め': 'Pinned', '今日': 'Today', '昨日': 'Yesterday', '7 日以内': 'Previous 7 days', '30 日以内': 'Previous 30 days', 'それ以前': 'Older' }
+    const bucketLabel = (bucket) => (uiLang() === 'ja' ? bucket : (BUCKET_EN[bucket] || bucket))
     const dateBucket = (at, todayStart) => {
       if (!at) return 'それ以前'
       const day = 86400000
@@ -717,7 +719,8 @@
             }
             const isFolded = isBucketFolded(wid, b)
             const count = bucketCounts.get(b) || 0
-            setText(el, isFolded ? `${b} (${count})` : b)
+            const displayBucket = bucketLabel(b)
+            setText(el, isFolded ? `${displayBucket} (${count})` : displayBucket)
             if (el.classList.contains('cue-bucket-folded') !== isFolded) el.classList.toggle('cue-bucket-folded', isFolded)
             const expStr = String(!isFolded)
             if (el.getAttribute('aria-expanded') !== expStr) el.setAttribute('aria-expanded', expStr)
@@ -736,7 +739,7 @@
             box.appendChild(archSep)
           }
           const expanded = isArchiveExpanded(wid)
-          setText(archSep, `アーカイブ (${archivedSessions.length})`)
+          setText(archSep, `${t('アーカイブ', 'Archived')} (${archivedSessions.length})`)
           if (archSep.classList.contains('cue-bucket-folded') !== !expanded) archSep.classList.toggle('cue-bucket-folded', !expanded)
           const expStr = String(expanded)
           if (archSep.getAttribute('aria-expanded') !== expStr) archSep.setAttribute('aria-expanded', expStr)
@@ -805,7 +808,7 @@
       let timeoutId
       const isCancelled = () => timedOut || generation !== historyGeneration
       try {
-        if (!orca.open) notify({ title: '会話を開けませんでした', body: '右サイドバーの「Agent」から開いてください。' })
+        if (!orca.open) notify({ title: t('会話を開けませんでした', 'Could not open chat'), body: t('右サイドバーの「Agent」から開いてください。', 'Open it from the Agent panel in the right sidebar.') })
         else {
           // 20 秒で待つのをやめる（次の操作ができるように）。Orca 側が後から開いても、開くのは同じ ID の会話
           const activeWorktree = () => { try { return orca.store?.getState?.()?.activeWorktreeId } catch { return undefined } }
@@ -823,9 +826,9 @@
               if (state && state.activeWorktreeId === initial && initial !== wid) state.setActiveWorktree(wid)
             } catch {}
           }
-          if (r === 'timeout') notify({ title: '会話を開いています', body: 'Orca からの応答を待っています。開かなければ、右サイドバーの「Agent」から開いてください。' })
-          else if (r === 'gone') notify({ title: '会話を開けませんでした', body: 'この会話は見つかりませんでした。' })
-          else if (r !== true) notify({ title: '会話を開けませんでした', body: '右サイドバーの「Agent」から開いてください。' })
+          if (r === 'timeout') notify({ title: t('会話を開いています', 'Opening chat'), body: t('Orca からの応答を待っています。開かなければ、右サイドバーの「Agent」から開いてください。', 'Waiting for Orca. If it does not open, use the Agent panel in the right sidebar.') })
+          else if (r === 'gone') notify({ title: t('会話を開けませんでした', 'Could not open chat'), body: t('この会話は見つかりませんでした。', 'This chat could not be found.') })
+          else if (r !== true) notify({ title: t('会話を開けませんでした', 'Could not open chat'), body: t('右サイドバーの「Agent」から開いてください。', 'Open it from the Agent panel in the right sidebar.') })
         }
       } finally {
         clearTimeout(timeoutId)
@@ -873,7 +876,7 @@
     const confirmDelete = (title) => new Promise((resolve) => {
       cancelModal?.()
       const wrap = document.createElement('div'); wrap.className = 'cue-confirm'
-      wrap.innerHTML = '<div class="cue-confirm-box" role="alertdialog" aria-modal="true"><div class="cue-confirm-title">この会話を削除しますか？</div><div class="cue-confirm-name"></div><div class="cue-confirm-body">元に戻せません。</div><div class="cue-confirm-actions"><button type="button" class="cue-confirm-cancel">キャンセル</button><button type="button" class="cue-confirm-ok">削除</button></div></div>'
+      wrap.innerHTML = `<div class="cue-confirm-box" role="alertdialog" aria-modal="true"><div class="cue-confirm-title">${t('この会話を削除しますか？', 'Delete this chat?')}</div><div class="cue-confirm-name"></div><div class="cue-confirm-body">${t('元に戻せません。', 'This cannot be undone.')}</div><div class="cue-confirm-actions"><button type="button" class="cue-confirm-cancel">${t('キャンセル', 'Cancel')}</button><button type="button" class="cue-confirm-ok">${t('削除', 'Delete')}</button></div></div>`
       wrap.querySelector('.cue-confirm-name').textContent = title
       const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false) } }
       const done = (v) => {
@@ -905,14 +908,14 @@
         if (!historyStopped) render()
       } catch (e) {
         const fixed = ['group', 'home', 'workers'].includes(e.message)
-        if (!historyStopped) notify({ title: '会話を削除できませんでした', body: fixed ? 'この会話は Orca の仕組み上、削除できません。' : '右サイドバーの「Agent」から削除してください。' })
+        if (!historyStopped) notify({ title: t('会話を削除できませんでした', 'Could not delete chat'), body: fixed ? t('この会話は Orca の仕組み上、削除できません。', 'This chat cannot be deleted in Orca.') : t('右サイドバーの「Agent」から削除してください。', 'Delete it from the Agent panel in the right sidebar.') })
       }
       scheduleFetch(800)
     }
     const promptRename = (currentTitle) => new Promise((resolve) => {
       cancelModal?.()
       const wrap = document.createElement('div'); wrap.className = 'cue-confirm'
-      wrap.innerHTML = '<div class="cue-confirm-box" role="dialog" aria-modal="true"><div class="cue-confirm-title">会話の名前を変更</div><input type="text" class="cue-rename-input"><div class="cue-confirm-actions"><button type="button" class="cue-confirm-cancel">キャンセル</button><button type="button" class="cue-rename-ok">保存</button></div></div>'
+      wrap.innerHTML = `<div class="cue-confirm-box" role="dialog" aria-modal="true"><div class="cue-confirm-title">${t('会話の名前を変更', 'Rename chat')}</div><input type="text" class="cue-rename-input"><div class="cue-confirm-actions"><button type="button" class="cue-confirm-cancel">${t('キャンセル', 'Cancel')}</button><button type="button" class="cue-rename-ok">${t('保存', 'Save')}</button></div></div>`
       const input = wrap.querySelector('.cue-rename-input')
       input.value = currentTitle || ''
       const key = (e) => {
@@ -955,7 +958,7 @@
         } catch {}
         if (!historyStopped) render()
       } catch {
-        if (!historyStopped) notify({ title: '名前を変更できませんでした', body: 'タブのタイトルをダブルクリックして変更してください。' })
+        if (!historyStopped) notify({ title: t('名前を変更できませんでした', 'Could not rename chat'), body: t('タブのタイトルをダブルクリックして変更してください。', 'Double-click the tab title to rename it.') })
       }
       scheduleFetch(800)
     }
@@ -1061,15 +1064,17 @@
       const menuBtn = document.createElement('button')
       menuBtn.type = 'button'
       menuBtn.className = 'cue-row-btn cue-row-menu'
-      menuBtn.setAttribute('aria-label', '会話メニュー')
-      menuBtn.title = '会話メニュー'
+      const menuLabel = t('会話メニュー', 'Chat menu')
+      menuBtn.setAttribute('aria-label', menuLabel)
+      menuBtn.title = menuLabel
       menuBtn.innerHTML = MORE_ICON
       if (mode === 'open') {
         const closeBtn = document.createElement('button')
         closeBtn.type = 'button'
         closeBtn.className = 'cue-row-btn cue-row-close'
-        closeBtn.setAttribute('aria-label', 'タブを閉じる')
-        closeBtn.title = 'タブを閉じる'
+        const closeLabel = t('タブを閉じる', 'Close tab')
+        closeBtn.setAttribute('aria-label', closeLabel)
+        closeBtn.title = closeLabel
         closeBtn.innerHTML = CLOSE_ICON
         wrap.replaceChildren(menuBtn, closeBtn)
       } else {
@@ -1115,38 +1120,38 @@
       const archived = !!(wid && isArchived(wid, s.id))
       const primaryActions = [], closeAndArchive = [], rename = [], deleteItems = []
       if (archived) {
-        primaryActions.push(menuItem('cue-ctx-unarchive', UNARCHIVE_ICON, 'アーカイブを解除', () => unarchiveSession(wid, s.id)))
+        primaryActions.push(menuItem('cue-ctx-unarchive', UNARCHIVE_ICON, t('アーカイブを解除', 'Unarchive'), () => unarchiveSession(wid, s.id)))
       } else if (wid) {
         const pinned = isPinned(wid, s.id)
-        primaryActions.push(menuItem('cue-ctx-pin', PIN_ICON, pinned ? 'ピン留めを解除' : 'ピン留め', () => togglePin(wid, s.id)))
+        primaryActions.push(menuItem('cue-ctx-pin', PIN_ICON, pinned ? t('ピン留めを解除', 'Unpin') : t('ピン留め', 'Pin'), () => togglePin(wid, s.id)))
       }
       if (s.title) {
-        primaryActions.push(menuItem('cue-ctx-copy', COPY_ICON, 'タイトルをコピー', () => {
+        primaryActions.push(menuItem('cue-ctx-copy', COPY_ICON, t('タイトルをコピー', 'Copy title'), () => {
           const writer = navigator.clipboard?.writeText
           if (typeof writer !== 'function') {
-            notify({ title: 'コピーに失敗しました', compact: true, autoCloseMs: 2500 })
+            notify({ title: t('コピーに失敗しました', 'Failed to copy'), compact: true, autoCloseMs: 2500 })
             return
           }
           Promise.resolve(writer.call(navigator.clipboard, s.title)).then(
-            () => { if (!historyStopped) notify({ title: 'タイトルをコピーしました', compact: true, autoCloseMs: 2000 }) },
-            () => { if (!historyStopped) notify({ title: 'コピーに失敗しました', compact: true, autoCloseMs: 2500 }) }
+            () => { if (!historyStopped) notify({ title: t('タイトルをコピーしました', 'Copied title'), compact: true, autoCloseMs: 2000 }) },
+            () => { if (!historyStopped) notify({ title: t('コピーに失敗しました', 'Failed to copy'), compact: true, autoCloseMs: 2500 }) }
           )
         }))
       }
       if (!archived && openTabId) {
         const st = orca.store?.getState?.()
         if (typeof st?.closeUnifiedTab === 'function' || typeof st?.closeTab === 'function') {
-          closeAndArchive.push(menuItem('cue-ctx-close', CLOSE_ICON, 'タブを閉じる', () => closeSessionTab(openTabId)))
+          closeAndArchive.push(menuItem('cue-ctx-close', CLOSE_ICON, t('タブを閉じる', 'Close tab'), () => closeSessionTab(openTabId)))
         }
       }
       if (!archived && wid) {
-        closeAndArchive.push(menuItem('cue-ctx-archive', ARCHIVE_ICON, 'アーカイブ', () => archiveSession(wid, s.id, openTabId)))
+        closeAndArchive.push(menuItem('cue-ctx-archive', ARCHIVE_ICON, t('アーカイブ', 'Archive'), () => archiveSession(wid, s.id, openTabId)))
       }
       if (!archived && orca.renameSession && s.hostId) {
-        rename.push(menuItem('cue-ctx-rename', PENCIL_ICON, 'タイトルを変更', () => renameSessionItem(s)))
+        rename.push(menuItem('cue-ctx-rename', PENCIL_ICON, t('タイトルを変更', 'Rename'), () => renameSessionItem(s)))
       }
       if (orca.deleteSession && s.hostId) {
-        deleteItems.push(menuItem('cue-ctx-danger', TRASH, 'この会話を削除', () => removeSession(s)))
+        deleteItems.push(menuItem('cue-ctx-danger', TRASH, t('この会話を削除', 'Delete chat'), () => removeSession(s)))
       }
       appendMenuGroups(m, [primaryActions, closeAndArchive, rename, deleteItems])
       if (!m.childElementCount) return
