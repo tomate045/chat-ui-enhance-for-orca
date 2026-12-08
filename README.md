@@ -17,6 +17,9 @@ Windows 版 Orca（1.4.274+）の左サイドバーとチャット画面を使�
 
 ## インストール
 
+- **Orca の設定画面から**: 「設定 → プラグイン → プラグインを追加」でリポジトリ URL（`https://github.com/tomate045/orca-chat-ui-enhance`）を指定
+- **CLI から**:
+
 ```powershell
 orca plugin install https://github.com/tomate045/orca-chat-ui-enhance
 ```

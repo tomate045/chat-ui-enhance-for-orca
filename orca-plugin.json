@@ -4,7 +4,7 @@
   "publisher": "tomathinn",
   "author": { "name": "tomathinn" },
   "name": "Chat UI Enhance",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "description": "左サイドバーとチャット画面を整理し、会話履歴・日本語検索・発言編集・No Worktree Mode を追加します。",
   "repository": "https://github.com/tomate045/orca-chat-ui-enhance",
   "engines": {

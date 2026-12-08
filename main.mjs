@@ -450,6 +450,49 @@ export async function toggleProjectWorktrees(orca, options = {}) {
     : `${project.name}: ${msg('新しいワークツリーの作成を許可しました', 'new worktrees allowed', options.locale)}`
 }
 
+const COMPAT_FINGERPRINT_KEY = 'compat.okAssetsFingerprint'
+const AUTO_RESTORE_SETTING = 'autoRestoreOnCompatFailure'
+const CRITICAL_COMPAT_TOKENS = [
+  'launchAgentInNewTabWithOutcome',
+  'agentSession.modelCatalog',
+  'agentSession.subscribeAvailability',
+  'unifiedTabsByWorktree',
+  'nativeChatSessionOptions',
+  'disabledTuiAgents',
+  'data-sidebar-content-shell',
+  'data-sidebar-projects-list',
+  'data-worktree-id',
+  'data-worktree-card-surface',
+  'data-repo-header-id',
+  'data-compact-agent-list',
+  'data-orca-status-bar',
+  'data-native-chat-root',
+  'data-native-chat-rewind-item',
+  'data-tab-group-strip-id',
+  'data-app-rail-item',
+]
+
+export function checkOrcaCompat(dir, options = {}) {
+  const assetsDir = path.join(dir, 'resources', 'app.asar.unpacked', 'out', 'renderer', 'assets')
+  if (!fs.existsSync(assetsDir)) return { ok: true, skipped: true, fingerprint: '', missing: [] }
+  const files = fs.readdirSync(assetsDir).filter((name) => name.endsWith('.js') || name.endsWith('.css')).sort()
+  if (!files.length) return { ok: true, skipped: true, fingerprint: '', missing: [] }
+  const fingerprint = createHash('sha256').update(files.join('\n')).digest('hex').slice(0, 16)
+  if (options.previousFingerprint && options.previousFingerprint === fingerprint) {
+    return { ok: true, skipped: true, fingerprint, missing: [] }
+  }
+  const remaining = new Set(CRITICAL_COMPAT_TOKENS)
+  for (const name of files) {
+    if (!remaining.size) break
+    let text
+    try { text = fs.readFileSync(path.join(assetsDir, name), 'utf8') } catch { continue }
+    for (const token of remaining) {
+      if (text.includes(token)) remaining.delete(token)
+    }
+  }
+  return { ok: remaining.size === 0, skipped: false, fingerprint, missing: [...remaining] }
+}
+
 export default async function activate(orca) {
   try {
     const current = await orca.settings?.get?.(NO_WORKTREE_SETTING)
@@ -493,16 +536,53 @@ export default async function activate(orca) {
       await showNotice(orca, msg('Chat UI Enhance: 元に戻せませんでした', 'Chat UI Enhance: Restore failed'), detail)
     }
   })
-  let result, copied = false
+  let result = 'skipped', copied = false, restoreStatus = null, autoRestore = true
+  let compat = { ok: true, skipped: true, fingerprint: '', missing: [] }
   try {
     const dir = orcaDir()
-    copied = syncAssets(dir)
-    result = ensurePatched(indexPath(dir))
+    const autoRestoreSetting = await orca.settings?.get?.(AUTO_RESTORE_SETTING).catch(() => undefined)
+    autoRestore = autoRestoreSetting !== false && process.env.CUE_NO_AUTO_RESTORE !== '1'
+    const prevFp = await orca.storage?.get?.(COMPAT_FINGERPRINT_KEY).catch(() => null)
+    compat = checkOrcaCompat(dir, { previousFingerprint: typeof prevFp === 'string' ? prevFp : '' })
+    if (!compat.ok && autoRestore) {
+      restoreStatus = restoreOrca(dir)
+    } else {
+      copied = syncAssets(dir)
+      result = ensurePatched(indexPath(dir))
+      if (compat.ok && !compat.skipped && compat.fingerprint) {
+        await orca.storage?.set?.(COMPAT_FINGERPRINT_KEY, compat.fingerprint).catch(() => {})
+      }
+    }
   } catch (e) {
     result = 'error: ' + (e && e.message ? e.message : String(e))
   }
-  orca.log(`chat-ui-enhance: ${result}${copied ? ' (assets updated)' : ''}`)
-  if (result === 'patched') {
+  orca.log(`chat-ui-enhance: ${result}${copied ? ' (assets updated)' : ''}${!compat.ok ? ` (compat missing: ${compat.missing.join(', ')}; autoRestore=${autoRestore}; restore=${restoreStatus})` : ''}`)
+  if (!compat.ok) {
+    const missingList = compat.missing.slice(0, 5).join(', ') + (compat.missing.length > 5 ? ` (+${compat.missing.length - 5})` : '')
+    if (!autoRestore) {
+      await showNotice(orca,
+        msg('Chat UI Enhance: Orca 更新との非互換を検知しました（自動復元オフ）',
+          'Chat UI Enhance: Incompatible Orca update detected (auto-restore off)'),
+        msg(`未検出: ${missingList}。クリックで閉じる`, `Missing: ${missingList}. Click to dismiss`))
+    } else if (restoreStatus === 'restored') {
+      await showNotice(orca,
+        msg('Chat UI Enhance: Orca 更新との非互換を検知したため標準へ戻しました（再起動で反映）',
+          'Chat UI Enhance: Incompatible Orca update detected; restored default UI (restart to apply)'),
+        msg(`未検出: ${missingList}。左下の歯車から Orca を再起動してください。`,
+          `Missing: ${missingList}. Restart Orca from Settings.`))
+    } else if (restoreStatus === 'already-clean') {
+      await showNotice(orca,
+        msg('Chat UI Enhance: Orca 更新との非互換を検知したため標準のまま起動しています',
+          'Chat UI Enhance: Incompatible Orca update detected; using default UI'),
+        msg(`未検出: ${missingList}。クリックで閉じる`, `Missing: ${missingList}. Click to dismiss`))
+    } else {
+      await showNotice(orca,
+        msg('Chat UI Enhance: 非互換を検知しました（自動復元に失敗）',
+          'Chat UI Enhance: Incompatible Orca update detected (auto-restore failed)'),
+        msg(`理由: ${restoreStatus} / 未検出: ${missingList}。クリックで閉じる`,
+          `Reason: ${restoreStatus} / Missing: ${missingList}. Click to dismiss`))
+    }
+  } else if (result === 'patched') {
     await showNotice(orca, msg('Chat UI Enhance: 再起動で反映', 'Chat UI Enhance: Restart to apply'),
       msg('左下の歯車から Orca を再起動してください。', 'Restart Orca from the Settings button at the bottom left.'))
   } else if (result !== 'ok') {
