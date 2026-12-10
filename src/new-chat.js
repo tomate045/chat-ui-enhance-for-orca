@@ -1,5 +1,5 @@
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 13
+  const NEW_CHAT_REV = 14
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -71,10 +71,8 @@
       // The worktree activation chunk exports both the dispatcher and its named lazy module.
       const namedLaunchers = exports.filter((value) => value && Object.hasOwn(value, 'launchAgentInNewTabWithOutcome'))
         .map((value) => value.launchAgentInNewTabWithOutcome)
-      const launchChunkExports = chunks.find((chunk) =>
-        chunk.some((value) => typeof value === 'function' && /launchAgentInNewTabWithOutcome/.test(fnSource(value)))) ?? []
       const launch = pickUnique(namedLaunchers, (value) => typeof value === 'function')
-        ?? fnWith(launchChunkExports, /=>\s*[\w$]+\(\s*[\w$]+\.agent\s*\)/, /try\s*\{\s*return [\w$]+\(/, /catch\s*\{\s*return [\w$]+\(/)
+        ?? fnWith(exports, /=>\s*[\w$]+\(\s*[\w$]+\.agent\s*\)/, /try\s*\{\s*return [\w$]+\(/, /catch\s*\{\s*return [\w$]+\(/)
       const rpc = fnWith(exports, /agentSession\.rewind/, /timeoutMs/)
       const focus = fnWith(exports, /\.cancel\(\)/, /\.reclaim\(/, /pointerdown/, /return\s*\{\s*request\s*:/)
       const terminalFocus = fnWith(exports, /requestAnimationFrame\(/, /data-terminal-chat-view/, /\.xterm-helper-textarea/, /shouldFocus/)
