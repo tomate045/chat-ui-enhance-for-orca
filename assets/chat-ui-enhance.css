@@ -1423,7 +1423,7 @@ mark.cue-vs-hl {
   margin-top: 0 !important;
   padding-top: 0 !important;
 }
-[data-worktree-id].cue-flat-wt :is([data-compact-agent-list], .cue-hist-own, .compact-agent-expansion-content) > .cue-date-sep:first-child {
+[data-worktree-id].cue-flat-wt :is([data-compact-agent-list], .cue-hist-own, .compact-agent-expansion-content) > .cue-date-sep:is(:first-child, .cue-flat-first) {
   margin-top: 0;
   padding-top: 2px;
 }
@@ -1445,17 +1445,6 @@ mark.cue-vs-hl {
   pointer-events: auto !important;
 }
 
-/* エージェントの選択: 右クリックメニュー（.cue-ctx）と同じ面と出方。印は各エージェントの色のまま */
-.cue-nc-menu-icon { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; }
-.cue-nc-menu-icon :is(svg, img) { width: 14px; height: 14px; object-fit: contain; }
-.cue-nc-menu-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cue-nc-menu-check { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--foreground); }
-.cue-nc-menu-check svg { color: currentColor; stroke-width: 2; }
-.cue-nc-menu-key {
-  flex: none; margin-left: 4px; font-size: var(--cue-text-meta); font-variant-numeric: tabular-nums;
-  color: var(--cue-fg-faint);
-}
-
 /* ---------- 新しいチャットのホーム（中央ペイン全体の入力画面） ----------
    会話画面と同じ形: 周りは背景（desk）、中は角丸 14 のパネル（左右と下に 6）。パネルの中央やや上に見出しと入力カード。
    カードは会話の入力欄と同じ質感（--cue-paper ＋ --cue-radius-xl ＋ --cue-shadow-lift-soft）。下の帯のピルは面を持たず、ホバーで薄く塗る */
@@ -1468,7 +1457,7 @@ mark.cue-vs-hl {
 }
 .cue-home[hidden] { display: none !important; }
 /* タブ 0 件（.titlebar 36px の直下）のときも、パネル上端をタブあり時（--cue-top: 43px）に揃える */
-.titlebar + div .cue-home {
+.titlebar:has(#titlebar-tabs .cue-home-tab) + div .cue-home {
   padding-top: calc(var(--cue-top) - var(--app-header-height, 36px));
 }
 .cue-home-panel {
@@ -1585,10 +1574,6 @@ mark.cue-vs-hl {
 /* ピルから開く選択メニュー: 右クリックメニュー（.cue-ctx）の面と出方のまま、長い一覧はスクロール。
    選んでいる項目は aria-checked="true"（✓ は CSS で描く。中身は空の span） */
 .cue-ctx.cue-home-pop { min-width: 190px; max-width: min(300px, calc(100vw - 8px)); max-height: min(320px, 50vh); overflow-y: auto; overscroll-behavior: contain; }
-.cue-home-pop-head {
-  padding: 6px 10px 4px; overflow-x: clip; overflow-y: visible; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--cue-text-meta); font-weight: 500; color: var(--cue-fg-faint);
-}
 .cue-home-pop-item { cursor: pointer; }
 .cue-home-pop-icon { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--cue-fg-muted); }
 .cue-home-pop-icon :is(svg, img) { width: 14px; height: 14px; object-fit: contain; }

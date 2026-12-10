@@ -81,9 +81,13 @@
       v.length === 2 && /kind\s*:\s*[`'"]history[`'"]\s*,\s*structuredSession\s*:/.test(s)
     const isCapabilityCheck = (v, s) => v.length >= 2 && /\{\s*supported\s*:/.test(s) && /return\s+[A-Za-z_$][\w$]*\[0\]\s*\}/.test(s)
     const isSessionRpc = (v, s) => v.length === 3 && /agentSession\.rewind/.test(s) && /timeoutMs/.test(s)
+    const isCurrentRevision = (v, s) => v.length === 1 && (
+      (s.length < 80 && /return\s+[A-Za-z_$][\w$]*\.get\([^)]+\)\?\.revision\s*\}/.test(s))
+      || (/return\s+[\w$]+\.get\([^)]+\)\?\.revision\s*\?\?/.test(s) && /kind\s*:\s*[`'"]environment[`'"]\s*,\s*environmentId\s*:/.test(s))
+    )
     const resolveSessionAdapter = (targetMods, rpcMods, repoMods) => ({
       resolveTarget: pickUnique(targetMods, (v, s) => v.length === 1 && /kind\s*===\s*[`'"]runtime[`'"]\s*\?\s*\{\s*kind\s*:\s*[`'"]environment[`'"]/.test(s)),
-      currentRevision: pickUnique(rpcMods, (v, s) => v.length === 1 && s.length < 80 && /return\s+[A-Za-z_$][\w$]*\.get\([^)]+\)\?\.revision\s*\}/.test(s)),
+      currentRevision: pickUnique(rpcMods, isCurrentRevision),
       matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /new Set/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
       hasCapability: pickUnique(rpcMods, isCapabilityCheck),
       callRpc: pickUnique(repoMods, isSessionRpc)
@@ -707,7 +711,8 @@
         const keepSeps = new Set(useDateSeps ? bucketStarts.map(([b]) => b) : [])
         for (const [b, el] of haveSeps) if (!keepSeps.has(b)) el.remove()
         if (useDateSeps) {
-          for (const [b, idx] of bucketStarts) {
+          for (let si = 0; si < bucketStarts.length; si++) {
+            const [b, idx] = bucketStarts[si]
             let el = haveSeps.get(b)
             if (!el) {
               el = document.createElement('button')
@@ -724,6 +729,8 @@
             if (el.classList.contains('cue-bucket-folded') !== isFolded) el.classList.toggle('cue-bucket-folded', isFolded)
             const expStr = String(!isFolded)
             if (el.getAttribute('aria-expanded') !== expStr) el.setAttribute('aria-expanded', expStr)
+            const isFirst = si === 0
+            if (el.classList.contains('cue-flat-first') !== isFirst) el.classList.toggle('cue-flat-first', isFirst)
             setOrder(el, String(idx * 2))
           }
         }

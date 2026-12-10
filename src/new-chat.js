@@ -63,15 +63,18 @@
       const modules = await Promise.all(urls.filter((url) =>
         /\/(?:worktree-activation|structured-agent-session-launch|launch-agent-in-new-tab|repo-removal|agent-launch-settings-transport|use-host-agent-launch-preferences|host-chat-program-acquisition|agent-detection-target-inventory|client|store|App|agent-catalog|runtime-status-owner)-[\w$-]+\.js$/.test(new URL(url).pathname)
       ).map((url) => import(url).catch(() => null)))
-      const chunks = modules.filter(Boolean).map((module) => Object.values(module))
+      const loadedModules = modules.filter(Boolean)
+      const chunks = loadedModules.map((module) => Object.values(module))
       const exports = chunks.flat()
       const store = pickUnique(exports, (value) =>
         typeof value?.subscribe === 'function' && typeof value?.getState === 'function' &&
         'activeWorktreeId' in value.getState() && 'unifiedTabsByWorktree' in value.getState())
       // TabBarNewTabMenuContent → use-tab-agent-menu-launch → launchAgentInNewTabWithOutcome.
-      // The worktree activation chunk exports both the dispatcher and its named lazy module.
-      const namedLaunchers = exports.filter((value) => value && Object.hasOwn(value, 'launchAgentInNewTabWithOutcome'))
-        .map((value) => value.launchAgentInNewTabWithOutcome)
+      // Inspect direct named exports on loaded module namespaces before nested lazy module objects.
+      const namedLaunchers = [
+        ...loadedModules.filter((mod) => Object.hasOwn(mod, 'launchAgentInNewTabWithOutcome')).map((mod) => mod.launchAgentInNewTabWithOutcome),
+        ...exports.filter((value) => value && Object.hasOwn(value, 'launchAgentInNewTabWithOutcome')).map((value) => value.launchAgentInNewTabWithOutcome),
+      ]
       const launch = pickUnique(namedLaunchers, (value) => typeof value === 'function')
         ?? fnWith(exports, /=>\s*[\w$]+\(\s*[\w$]+\.agent\s*\)/, /try\s*\{\s*return [\w$]+\(/, /catch\s*\{\s*return [\w$]+\(/)
       const rpc = fnWith(exports, /agentSession\.rewind/, /timeoutMs/)
@@ -365,8 +368,16 @@
       const tabs = current?.unifiedTabsByWorktree?.[wid]
       return Array.isArray(tabs) ? tabs.length : 0
     }
-    const surfaceReady = (current, { wid, beforeTabId, beforeCount }) =>
-      current?.activeTabId !== beforeTabId || tabCount(current, wid) > beforeCount
+    const surfaceReady = (current, { wid, host, tabId, beforeTabId, beforeCount }) => {
+      if (wid && current?.activeWorktreeId && current.activeWorktreeId !== wid) return false
+      if (host && (current?.activeWorkspaceExecutionHostId || 'local') !== host) return false
+      if (tabId) {
+        if (current?.activeTabId === tabId) return true
+        const tabs = current?.unifiedTabsByWorktree?.[wid]
+        return Array.isArray(tabs) && tabs.some((entry) => (entry?.id ?? entry?.tabId ?? entry) === tabId)
+      }
+      return current?.activeTabId !== beforeTabId || tabCount(current, wid) > beforeCount
+    }
     const launch = async (target, agent, { prompt, model, effort, onSurfaceReady, onSurfacePending } = {}) => {
       const signal = lifetime.signal
       let focusIntent
@@ -380,7 +391,7 @@
         const sequence = ++launchSequence
         const options = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
         focusIntent = pendingFocus = orca.focus()
-        const before = { wid: target.wid, beforeTabId: current.activeTabId, beforeCount: tabCount(current, target.wid) }
+        const before = { wid: target.wid, host: target.host || 'local', tabId: null, beforeTabId: current.activeTabId, beforeCount: tabCount(current, target.wid) }
         const outcome = orca.launch({
           agent, worktreeId: target.wid, requestId: window.crypto.randomUUID(), focusIntent,
           launchSource: 'tab_bar_quick_launch', workspaceExecutionHostId: target.host,
@@ -392,6 +403,7 @@
           if (!outcome?.refused?.failureNotified) error()
           return false
         }
+        before.tabId = outcome.surface.tabId ?? null
         // Native tab creation selects the tab in its group. Switch the visible workspace
         // without spawning its default tab, which would compete with the new surface.
         const active = state()
@@ -521,9 +533,9 @@
     const attachHomeTab = (view) => {
       const group = view.root.closest(homeGroupSelector)
       const strip = (group && [...group.querySelectorAll(tabStripSelector)].find(isUsablePane))
-        ?? [...document.querySelectorAll(tabStripSelector)].find(isUsablePane)
         ?? (group && [...group.querySelectorAll(titlebarTabsSelector)].find(isUsableTitlebarSlot))
         ?? [...document.querySelectorAll(titlebarTabsSelector)].find(isUsableTitlebarSlot)
+        ?? [...document.querySelectorAll(tabStripSelector)].find(isUsablePane)
         ?? null
       if (strip) {
         if (strip.lastElementChild !== view.tab) {
@@ -620,22 +632,38 @@
     const navigation = (current = state()) => [current?.activeTabId, current?.activeWorktreeId, current?.activeView]
     const submitHome = async (view) => {
       if (view.busy || view.switching || !view.agent) return
+      const draft = view.input.value
       closeMenu()
       view.busy = true
       syncHome(view)
       const success = await launch(view.target, view.agent, {
-        prompt: view.input.value.trim(), model: view.model?.id, effort: view.effort,
+        prompt: draft.trim(), model: view.model?.id, effort: view.effort,
         onSurfaceReady: () => { if (home === view) closeHome() },
         onSurfacePending: (before) => { if (home === view) view.pendingLaunch = before },
       })
-      if (home !== view) return
-      if (success) closeHome()
-      else {
+      if (success) {
+        if (home === view) closeHome()
+        return
+      }
+      if (home === view) {
         view.navigation = navigation()
         view.pendingLaunch = null
         view.busy = false
         syncHome(view)
         view.input.focus({ preventScroll: true })
+      } else if (!home && draft.trim() && !lifetime?.signal.aborted) {
+        openHome(view.target, view.trigger?.isConnected ? view.trigger : null, {
+          agents: view.agents,
+          initial: view.agent,
+          endpoint: view.endpoint,
+        })
+        if (home) {
+          home.input.value = draft
+          if (view.model) home.model = view.model
+          if (view.effort) home.effort = view.effort
+          syncHome(home)
+          home.input.focus({ preventScroll: true })
+        }
       }
     }
     const choose = (index) => {
@@ -793,6 +821,32 @@
       pendingActivation?.abort()
       pendingActivation = null
     }
+    const bindAdapter = (adapter, signal) => {
+      if (!adapter?.store || !adapter?.launch) adapterPromise = null
+      if (signal?.aborted || !document?.body) return adapter
+      orca = adapter
+      if (orca?.store && !unsubscribeStore) {
+        let previous = sidebarSnapshot(state())
+        unsubscribeStore = orca.store.subscribe((current = state()) => {
+          if (home) {
+            syncAddedProject()
+            if (home?.busy && home.pendingLaunch && surfaceReady(current, home.pendingLaunch)) closeHome()
+            if (home && !home.opening && !home.busy && !home.awaitingProject &&
+                navigation(current).some((value, index) => value !== home.navigation[index])) closeHome()
+          }
+          const next = sidebarSnapshot(current)
+          if (next.length !== previous.length || next.some((value, index) => value !== previous[index])) schedule()
+          previous = next
+        })
+      }
+      sync()
+      return adapter
+    }
+    const ensureAdapter = (signal) => {
+      if (orca?.store && orca?.launch) return Promise.resolve(orca)
+      adapterPromise ??= loadOrca().catch(() => null)
+      return adapterPromise.then((adapter) => bindAdapter(adapter, signal))
+    }
     const activate = async (button) => {
       cancelActivation()
       const toggle = home?.trigger === button
@@ -804,7 +858,7 @@
       const clickedRepoId = repoHeader?.getAttribute('data-repo-header-id') || null
       const row = button.closest(worktreeSelector)
       try {
-        await adapterPromise
+        await ensureAdapter(lifetime?.signal)
         if (signal.aborted) return
         const current = state()
         const livePair = repoHeader ? syncFlatRepoClasses(document, current).byRepo.get(repoHeader) : null
@@ -1093,34 +1147,24 @@
       observer = watchMountedTargets(() => {
         const group = home && (home.root.isConnected ? home.root.closest(homeGroupSelector) ?? home.root.parentElement : homePane())
         const strip = (home || quickMode) && (group?.querySelector(tabStripSelector) ?? document.querySelector(tabStripSelector))
-        return [document.querySelector(shellSelector), group, strip && !group?.contains(strip) && strip]
-      }, `${shellSelector}, ${paneHostSelector}, ${tabStripSelector}`, { childList: true, subtree: true, attributes: true,
+        const titlebar = home && document.querySelector('.titlebar')
+        return [
+          document.querySelector(shellSelector),
+          group,
+          strip && !group?.contains(strip) && strip,
+          titlebar && !group?.contains(titlebar) && titlebar,
+        ]
+      }, `${shellSelector}, ${paneHostSelector}, ${tabStripSelector}, .titlebar, ${titlebarTabsSelector}`, { childList: true, subtree: true, attributes: true,
         attributeFilter: ['aria-current', 'data-worktree-id', 'data-agent-icon', 'data-sidebar-content-shell', 'data-index', 'data-repo-header-id', 'data-worktree-virtual-row-key'],
       }, (records) => {
         const relevant = records.filter(({ target }) => !isLiveOutput(target))
         if (affectsSelector(relevant, shellSelector) ||
             ((quickMode || home) && affectsSelector(relevant, '[data-agent-icon]')) ||
-            (home && (!home.root.isConnected || affectsSelector(relevant, paneHostSelector, false) ||
-              affectsSelector(relevant, tabStripSelector)))) schedule()
+            (home && (!home.root.isConnected || !home.tab.isConnected || affectsSelector(relevant, paneHostSelector, false) ||
+              affectsSelector(relevant, tabStripSelector) || affectsSelector(relevant, '.titlebar') ||
+              affectsSelector(relevant, titlebarTabsSelector)))) schedule()
       }, schedule)
-      adapterPromise ??= loadOrca().catch(() => null)
-      void adapterPromise.then((adapter) => {
-        if (signal.aborted || !document?.body) return
-        orca = adapter
-        let previous = sidebarSnapshot(state())
-        unsubscribeStore = orca?.store?.subscribe((current = state()) => {
-          if (home) {
-            syncAddedProject()
-            if (home?.busy && home.pendingLaunch && surfaceReady(current, home.pendingLaunch)) closeHome()
-            if (home && !home.opening && !home.busy && !home.awaitingProject &&
-                navigation(current).some((value, index) => value !== home.navigation[index])) closeHome()
-          }
-          const next = sidebarSnapshot(current)
-          if (next.length !== previous.length || next.some((value, index) => value !== previous[index])) schedule()
-          previous = next
-        })
-        sync()
-      })
+      void ensureAdapter(signal)
       sync()
     }
     const unsubscribePref = onPrefChange(applyPref)

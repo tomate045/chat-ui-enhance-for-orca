@@ -18,7 +18,7 @@
     if (document.hasFocus()) run(); else window.addEventListener('focus', run)
   }
 
-  // 画面の中に出すお知らせ（右下）。UI Runtime の共通 toast があればそちらに委譲しつつ CUE 互換の actions を維持する
+  // 画面の中に出すお知らせ（右下）。既存 window.__cue.toast があれば再利用し、なければ CUE 標準トーストを描画する
   const prevCue = window.__cue
   const defaultToast = ({ title, body, actions = [], key, compact = false, autoCloseMs = 0 }) => {
     if (key && document.querySelector(`.cue-toast[data-key="${key}"]`)) return
