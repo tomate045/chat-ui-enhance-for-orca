@@ -2519,7 +2519,7 @@
     else applyPref()
   }) }
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 12
+  const NEW_CHAT_REV = 13
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -2580,7 +2580,7 @@
     const loadOrca = async () => {
       const urls = [...new Set([...document.querySelectorAll('link[rel="modulepreload"]')].map((link) => link.href))]
       const modules = await Promise.all(urls.filter((url) =>
-        /\/(?:worktree-activation|structured-agent-session-launch|launch-agent-in-new-tab|repo-removal|agent-launch-settings-transport|host-chat-program-acquisition|agent-detection-target-inventory|client|store|App|agent-catalog|runtime-status-owner)-[\w$-]+\.js$/.test(new URL(url).pathname)
+        /\/(?:worktree-activation|structured-agent-session-launch|launch-agent-in-new-tab|repo-removal|agent-launch-settings-transport|use-host-agent-launch-preferences|host-chat-program-acquisition|agent-detection-target-inventory|client|store|App|agent-catalog|runtime-status-owner)-[\w$-]+\.js$/.test(new URL(url).pathname)
       ).map((url) => import(url).catch(() => null)))
       const chunks = modules.filter(Boolean).map((module) => Object.values(module))
       const exports = chunks.flat()
