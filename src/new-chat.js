@@ -1,5 +1,5 @@
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 10
+  const NEW_CHAT_REV = 11
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -271,7 +271,7 @@
       }
     }
     const agentName = (agent) => orca?.agentLabel?.(agent) ||
-      ({ claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode', opencode2: 'OpenCode 2' })[agent] || agent
+      ({ claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode', opencode2: 'OpenCode 2', pi: 'Pi' })[agent] || agent
     const titleFor = (target, agent) => [newChatLabel(), [...new Set([target?.repo, target?.name].filter(Boolean))].join(' / '),
       agent && agentName(agent)].filter(Boolean).join(' · ')
 
@@ -294,10 +294,13 @@
       codex: "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"currentColor\" fill-rule=\"evenodd\" aria-hidden=\"true\"><path d=\"M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z\"/></svg>",
       opencode: "<svg viewBox=\"0 0 512 512\" width=\"14\" height=\"14\" fill=\"none\" aria-hidden=\"true\"><path d=\"M320 224V352H192V224H320Z\" fill=\"currentColor\" fill-opacity=\"0.28\"/><path fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M384 416H128V96H384V416ZM320 160H192V352H320V160Z\" fill=\"currentColor\"/></svg>",
       opencode2: "<svg viewBox=\"0 0 512 512\" width=\"14\" height=\"14\" fill=\"none\" aria-hidden=\"true\"><path d=\"M320 224V352H192V224H320Z\" fill=\"currentColor\" fill-opacity=\"0.28\"/><path fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M384 416H128V96H384V416ZM320 160H192V352H320V160Z\" fill=\"currentColor\"/></svg>",
+      pi: "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 7h14M9 7v11M15 7v8a3 3 0 0 0 3 3\"/></svg>",
       antigravity: "<img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAABYlBMVEVHcEw5iPw2i/IziPztaDo3ifeJwGA6iPhkhug3ifjtVEg6ivgujO00h/8wivRztHQ0iftrgdLrhy41ifA0iPs+mMJNrp7rWEgwifjgryrcVmJ4wXDiUlmPeMCGxWK3w0FhprPZVmJato0pktxVjflCqKqjbqeLxWKQeL/opSZBp6z1Uj3Xuy01ifwwiPg1h/87if8wh/wvivRCiv4vi+8zktxNjPsvjek1ltEwj+Q5nMTwV0BDpK9Rg+hZifJ5e8tMq6C7ZHk+h/k2h/nOW2lXsJBAn7mGdrx1vG9dgd1Jh/SebZ3lU07meDlitoKuZo1kfszdWlOgvlBWk69wgttBhe/Ia14/iOTaZ01Cj87gpSxzfbOHdqeVcaxMh9O7uz90loxwiKFah77GelWfrVdToKGSe4uud2+kcIXlky6Sm22+qENyp37Mh0iHq2pfpo6tmVeuh2LSszGJhonJlkKWi3VeO12PAAAALXRSTlMARBro/o/8f/1lxVMt8q79vAf6/cv6i23YVBo4QcePmg6TzuC5S3QaM6re4bufpM1dAAADxklEQVRYhZ2X+T9iURTAXz2VVIQYxowxY4wxM7wShWwVSrIvlchStopR+P/n3O0t3tqcH933/d5zzj339sFxBjE40dOz3dbxwegbI/z09AEE221tsf9STJyC4IEIYh2t83+aTVEAht+t8l+aRPC4TVJoNYfBi4tms3b6+voIhjw2fG1JcAFRq9WwoJxv2wdB7GMrBcgE5e18Pr8fy7ZSxPgBRKVSe35+fmyUy2VsiMU+WU8A85UKCBpIcAKCbDZrOYURkkDlqfpcbSDDyUl+HxmspjB84HQ6nyCq1epbo3F3d0INVlNwyniIO2RYW0OGbkv8kNOZTnd1ddXr9cvLt5e3WzDEicHanRjGfB3zl5cvL7e39/fxeBwMFmvA/E79LwQIrmSGtX0rwzSUTqd3dtYBv7k5PLyCOEOGXWywUEP3MObXAUcCMBSvzs62qMFKDV0if4ji+rpYLIJhaxcbzPlxzK+uLi5ubBz2AS8z7MbXzGepX+L7+gqFAjLsIcM5TsL8Un9T8oVSqbS3t7dSTFGDqYDxCwtzc8DnmCGVOscGs4MckvjC3OzsbC6XWyqVNsFAFLs/zFog7Y/w+RwyLG1Khs9mLZDx8/PRaDSHFZugoAZjvlvOR6Mzvb29x8fHS0s4CWRInf80FIwp+RlqOMaGoxWkMG5Cv5Kfnp5KJpMJ0QCKlHETfsl5wKeQIJkARYYYQGHEj0j8DOGxAAyZDBja25HAqAlj8v0RHgqFiAAZlrHhyGXUAjUPIYiG5XZQGDWhT1F/iPKCMCk3tOs/rXbF/qGQz+9wu12dvDAZDCbCCSRACpuuwE3nj/C8h/3dFhCCwWA4HIlEkMGhK+iU56/4zI0F4Qwx6AogAbw/4t3KJRsxkBzsOrxXxqvOSm5wa9EQDjpAwHeqV11YgAyR7zqCUfEAfFrLAZZCJKJ9kHapgZoHZReLiHi01jmX2AC/doYu0aBdwyi7QSG9LvvENmiterUnQB50GsLaNTjEG6A/6zwzaBXJTlA9AlLYBGYYUa15WAJJfZ7jBphBvcsAK0BvzHB4BWRACtUKK4A34jnOzwzv9/GzBPQvOw67QA3vNvIyPmDMw2ERQTCsPMkA8NPoDdObISl8NAdFCh46gkZHyMImCEQh/7aX8gPmPLxbzCBl20l+RKwUwIpACrFfbsZr31JVeAVqoJfGy34E9F/bd+GhBgEPg53xGs+YXriYAU0NT/PXeUW0w8EM3Zyr9f3lOTg4fqq1+lm4icDHEd7kBmiFF58mz9n40IDL2r8yqiQCvN/+D+aPcPZ+RgT3AAAAAElFTkSuQmCC\" width=\"14\" height=\"14\" alt=\"\" aria-hidden=\"true\">",
     }
+    const ownIconSelector = '[data-cue-home], .cue-home-pop, [data-cue-home-tab], [data-cue-new-chat-top]'
     const agentIcon = (container, agent, hideWhenMissing = false) => {
       if (!agent) {
+        if (container.dataset.agentIcon) delete container.dataset.agentIcon
         if (iconMarkup.get(container)) {
           iconMarkup.set(container, '')
           container.replaceChildren()
@@ -305,10 +308,12 @@
         if (hideWhenMissing && !container.hidden) container.hidden = true
         return
       }
+      if (container.dataset.agentIcon !== agent) container.dataset.agentIcon = agent
       const keys = agent === 'opencode2' ? [agent, 'opencode'] : [agent]
       const cached = read('cue:agent-icons', {})
       const live = [...document.querySelectorAll('[data-agent-icon]')]
-        .find((element) => keys.includes(element.dataset.agentIcon) && element.querySelector('svg, img'))
+        .find((element) => element !== container && !element.closest?.(ownIconSelector) &&
+          keys.includes(element.dataset.agentIcon) && element.querySelector('svg, img'))
       const markup = live?.innerHTML ||
         keys.map((key) => cached[key]).find((value) => typeof value === 'string') ||
         keys.map((key) => fallbackAgentIcons[key]).find((value) => typeof value === 'string') || ''
@@ -458,8 +463,8 @@
       })
     }
     const savedOptions = (view) => state()?.settings?.nativeChatSessionOptions?.[view.agent]
-    const selectModel = (view, model) => {
-      const effort = savedOptions(view)?.valuesByModel?.[model?.id]?.effort
+    const selectModel = (view, model, fallbackEffort) => {
+      const effort = savedOptions(view)?.valuesByModel?.[model?.id]?.effort ?? fallbackEffort
       view.model = model
       view.effort = !view.models.length || effortChoices(model).some((entry) => entry.value === effort) ? effort : undefined
     }
@@ -494,12 +499,31 @@
       }, listeners)
       return tab
     }
+    const isUsablePane = (el) => {
+      if (!el || !el.isConnected) return false
+      for (let cur = el; cur && cur !== document.body; cur = cur.parentElement) {
+        if (cur.hidden || cur.inert === true || cur.hasAttribute?.('inert') || cur.getAttribute?.('aria-hidden') === 'true') return false
+        const style = cur.style
+        if (style?.display === 'none' || style?.visibility === 'hidden' || style?.pointerEvents === 'none' || style?.opacity === '0') return false
+        if (typeof getComputedStyle === 'function') {
+          const cs = getComputedStyle(cur)
+          if (cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none' || cs.opacity === '0') return false
+        }
+      }
+      return true
+    }
     const attachHomeTab = (view) => {
-      const strip = view.root.closest(homeGroupSelector)?.querySelector(tabStripSelector)
-        ?? document.querySelector(tabStripSelector)
-      if (strip && strip.lastElementChild !== view.tab) {
-        strip.append(view.tab)
-        view.tab.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+      const group = view.root.closest(homeGroupSelector)
+      const strip = (group && [...group.querySelectorAll(tabStripSelector)].find(isUsablePane))
+        ?? [...document.querySelectorAll(tabStripSelector)].find(isUsablePane)
+        ?? null
+      if (strip) {
+        if (strip.lastElementChild !== view.tab) {
+          strip.append(view.tab)
+          view.tab.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+        }
+      } else if (view.tab.isConnected) {
+        view.tab.remove()
       }
     }
     const syncHome = (view) => {
@@ -544,16 +568,27 @@
       syncHome(view)
       if (!view.loading) return
       let models = []
+      let configured = null
       try {
-        const catalog = await orca.rpc(endpoint?.target ?? { kind: 'local' }, 'agentSession.modelCatalog', {
-          agent, ...(target.wid ? { worktree: 'id:' + target.wid } : {}),
-        })
+        const rpcTarget = endpoint?.target ?? { kind: 'local' }
+        const baseParams = { agent, ...(target.wid ? { worktree: 'id:' + target.wid } : {}) }
+        let catalog = await orca.rpc(rpcTarget, 'agentSession.modelCatalog', baseParams)
+        for (let attempt = 0; attempt < 2 && catalog && (catalog.listingInProgress || catalog.waitExpired) &&
+            !(Array.isArray(catalog.models) && catalog.models.length); attempt++) {
+          if (home !== view || generation !== view.modelGeneration) return
+          catalog = await orca.rpc(rpcTarget, 'agentSession.modelCatalog', { ...baseParams, waitForListing: true })
+        }
         if (Array.isArray(catalog?.models)) models = catalog.models.filter((model) => typeof model?.id === 'string' && model.id)
+        if (catalog?.configured && typeof catalog.configured === 'object') configured = catalog.configured
       } catch {}
       if (home !== view || generation !== view.modelGeneration) return
       if (models.length) {
         view.models = models
-        selectModel(view, models.find((model) => model.id === saved?.model) ?? models.find((model) => model.isDefault) ?? models[0])
+        const preferred = models.find((model) => model.id === saved?.model) ??
+          (configured?.model ? models.find((model) => model.id === configured.model) : null) ??
+          models.find((model) => model.isDefault) ?? models[0]
+        const configuredEffort = configured?.model === preferred?.id ? configured?.effort : undefined
+        selectModel(view, preferred, configuredEffort)
       }
       view.loading = false
       syncHome(view)
@@ -696,9 +731,11 @@
       element.style.top = Math.max(4, Math.min(rect.bottom + 4, innerHeight - element.offsetHeight - 4)) + 'px'
       ;(items[entries.findIndex((entry) => !entry.action && entry.value === selected)] || items[0]).focus({ preventScroll: true })
     }
-    const homePane = () => document.querySelector('[data-retained-pane-host]') ??
-      document.querySelector('[data-workspace-shell-content] > .relative') ??
-      document.querySelector('[data-workspace-shell-content]')
+    const homePane = () =>
+      [...document.querySelectorAll('[data-retained-pane-host]')].find(isUsablePane) ??
+      [...document.querySelectorAll('[data-workspace-shell-content] > .relative')].find(isUsablePane) ??
+      [...document.querySelectorAll('[data-workspace-shell-content]')].find(isUsablePane) ??
+      null
     const openHome = (target, trigger, options) => {
       const pane = homePane()
       if (!pane) { error(); return }
@@ -908,7 +945,7 @@
       for (const [slot, button] of pens) if (!slots.has(slot)) removePen(slot, button)
       if (home) {
         syncAddedProject()
-        if (!home.root.isConnected) {
+        if (!home.root.isConnected || !isUsablePane(home.root.parentElement)) {
           const pane = homePane()
           if (pane) pane.append(home.root)
           else if (!home.awaitingProject && !home.projectModalOpen) closeHome()
