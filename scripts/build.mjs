@@ -10,7 +10,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SRC_DIR = path.join(ROOT, 'src')
 const OUT_FILE = path.join(ROOT, 'assets', 'chat-ui-enhance.js')
 
-export const SCRIPT_VERSION = '2026-12-08.11'
+export const SCRIPT_VERSION = '2026-12-08.13'
 
 const MODULES = [
   'common.js',
@@ -20,7 +20,6 @@ const MODULES = [
   'vault-search.js',
   'new-chat.js',
   'usage.js',
-  'prompt-suggest.js',
   'boot.js',
 ]
 
@@ -37,7 +36,7 @@ export function renderBundle() {
     '//   6. 設定の「使用量の表示形式」に、5. 用の書式を入れるボタンを置く',
     '//   7. 起動直後に使用量を 1 回取り直す（Orca が起動時に Codex の使用量を取り損ねるため）',
     '//   8. Chat Prompt Suggest 連携（ゴーストテキスト提案・Tab 確定・設定画面の動的モデル選択）',
-    '(() => {',
+    '(() => {\n  const __cueRun = () => {',
     `  const VERSION = '${SCRIPT_VERSION}'`,
     '',
     '  // 画面の body ができてから動かす（このファイルは <head> の中で読み込まれるため、最初は body がない）',
@@ -50,7 +49,25 @@ export function renderBundle() {
     return body
   })
 
-  return header + parts.join('\n') + '\n})()\n'
+  const footer = [
+    '  }',
+    '  const __cueStop = () => {',
+    "    for (const name of ['__cuePrefs', '__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueNewChat']) {",
+    '      try { window[name]?.stop?.() } catch {}',
+    '      delete window[name]',
+    '    }',
+    '    try { window.__cue?.stopUpdateCheck?.() } catch {}',
+    '    delete window.__cue',
+    '  }',
+    '  if (window.UIModuleLoader?.register) {',
+    "    window.UIModuleLoader.register({ id: 'chat-ui-enhance', mount: __cueRun, unmount: __cueStop })",
+    '  } else {',
+    '    __cueRun()',
+    '  }',
+    '})()',
+    '',
+  ].join('\n')
+  return header + parts.join('\n') + '\n' + footer
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

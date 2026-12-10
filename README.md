@@ -15,20 +15,33 @@ Windows 版 Orca（1.4.274+）の左サイドバーとチャット画面を使�
 
 ※ 各機能はプラグイン設定で個別に切り替えできます。日本語・英語 UI に対応（画面内 UI・通知は Orca の言語設定に自動追従、設定ラベルは日本語）。
 
+## 前提プラグイン（v2.0.0 以降）
+
+v2.0.0 から、複数 UI プラグインの競合を防ぐため以下の 2 つの基盤プラグインを前提としています。先にこの 2 つをインストール・有効化してください。
+
+1. [UI Module Loader for Orca](https://github.com/tomate045/ui-module-loader-for-orca)
+2. [UI Runtime for Orca](https://github.com/tomate045/ui-runtime-for-orca)
+
 ## インストール
 
-- **Orca の設定画面から**: 「設定 → プラグイン → プラグインを追加」でリポジトリ URL（`https://github.com/tomate045/orca-chat-ui-enhance`）を指定
+- **Orca の設定画面から**: 「設定 → プラグイン → プラグインを追加」で以下の 3 つのリポジトリ URL を順に追加
+  1. `https://github.com/tomate045/ui-module-loader-for-orca`
+  2. `https://github.com/tomate045/ui-runtime-for-orca`
+  3. `https://github.com/tomate045/orca-chat-ui-enhance`
 - **CLI から**:
 
 ```powershell
+orca plugin install https://github.com/tomate045/ui-module-loader-for-orca
+orca plugin install https://github.com/tomate045/ui-runtime-for-orca
 orca plugin install https://github.com/tomate045/orca-chat-ui-enhance
 ```
 
-有効化後、Orca を 1 回再起動してください。
+3 つすべてを有効化後、Orca を 1 回再起動してください。
 
 ## 元に戻す
 
-無効化・削除の前に、コマンドパレットで `Chat UI Enhance: Orca 本体の変更を元に戻す` を実行し、Orca を再起動してください。
+- **Chat UI Enhance だけを外す場合**: プラグインを無効化／アンインストールして Orca を再起動してください（他の UI プラグインはそのまま動作します）。
+- **Orca 本体の変更も含めてすべて元に戻す場合**: コマンドパレットで `UI Module Loader: 本体の変更を元に戻す` を実行し、Orca を再起動してください。
 
 ## ビルド
 

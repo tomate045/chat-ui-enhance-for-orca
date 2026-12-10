@@ -1,20 +1,16 @@
-// Chat UI Enhance — Orca の見た目と使い勝手の調整を、このプラグインだけで入れる・保つ。
-// Orca の起動時にこのワーカーが一度だけ次を行う:
-//   1. プラグインに同梱した assets（chat-ui-enhance.css / .js）を、Orca のインストール先（Orca.exe のあるフォルダ）の
-//      chat-ui-enhance フォルダへコピーする（中身が同じなら何もしない）
-//   2. 画面の入口 index.html に、そのフォルダを相対パスで読み込む 1 行が入っているか確かめ、なければ当てる
-//      （Orca を更新すると index.html もフォルダも消えるので、次の起動で自動的に入れ直される）
-//   3. 何かしたときは「再起動で反映」をステータスバーで知らせる
-//   4. No Worktree Mode が有効、または対象プロジェクトが制限対象なら新規ワークツリーの作成を拒否する
+// Chat UI Enhance — Orca の見た目と使い勝手の調整を UI Module Loader + UI Runtime 上で提供する。
+// Orca の起動時にこのワーカーが次を行う:
+//   1. 同梱 assets（chat-ui-enhance.js / .css）と module.json を ui-module-loader/modules/tomathinn.chat-ui-enhance/ へ配置（ダウングレード保護付き）
+//   2. 重要フックの互換性を検証し、非互換を検知した場合は自動で unpublish（自動復元オン時）
+//   3. No Worktree Mode が有効、または対象プロジェクトが制限対象なら新規ワークツリーの作成を拒否する
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const VERSION = '6'
-const MARK = `data-cue="${VERSION}"`
-const ASSETS = ['chat-ui-enhance.css', 'chat-ui-enhance.js']
+const MODULE_VERSION = '2.0.0'
+const PLUGIN_KEY = 'tomathinn.chat-ui-enhance'
 const SRC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets')
 
 // Orca のインストール先（Orca.exe のあるフォルダ）
@@ -24,28 +20,10 @@ export function orcaDir() {
   return path.join(process.env.LOCALAPPDATA || '', 'Programs', 'orca')
 }
 export const indexPath = (dir) => path.join(dir, 'resources', 'app.asar.unpacked', 'out', 'renderer', 'index.html')
-
-// index.html は resources/app.asar/out/renderer/ にあるものとして読まれるので、4 つ上がインストール先
-function block(version) {
-  return Buffer.from(`<link rel="stylesheet" id="cue-css-file" href="../../../../chat-ui-enhance/chat-ui-enhance.css"><script data-cue="${version}" src="../../../../chat-ui-enhance/chat-ui-enhance.js"></script>`, 'utf8')
-}
-
-// 旧名（orcajp）で当てた index.html とバックアップを見分けて、新しい名前へ移すためだけに残す
-const LEGACY = 'orca' + 'jp'
-function legacyBlock(version) {
-  return Buffer.from(`<link rel="stylesheet" id="${LEGACY}-css-file" href="../../../../chat-ui-enhance/chat-ui-enhance.css"><script data-${LEGACY}="${version}" src="../../../../chat-ui-enhance/chat-ui-enhance.js"></script>`, 'utf8')
-}
-const PATCHES = [
-  { marker: /data-cue="(\d+)"/, block },
-  { marker: new RegExp(`data-${LEGACY}="(\\d+)"`), block: legacyBlock },
-]
-const isPatched = (buf) => PATCHES.some((p) => p.marker.test(buf.toString('latin1')))
-const backupPath = (index) => index + '.cue-orig'
-const legacyBackupPath = (index) => index + `.${LEGACY}-orig`
-// 今あるバックアップ（新しい名前を優先）
-const existingBackup = (index) => [backupPath(index), legacyBackupPath(index)].find((p) => fs.existsSync(p)) || null
+export const moduleDir = (dir) => path.join(dir, 'ui-module-loader', 'modules', PLUGIN_KEY)
 
 function writeAtomic(to, data, tmpSuffix = '.tmp') {
+  fs.mkdirSync(path.dirname(to), { recursive: true })
   const tmp = to + tmpSuffix
   fs.writeFileSync(tmp, data)
   try {
@@ -56,144 +34,56 @@ function writeAtomic(to, data, tmpSuffix = '.tmp') {
   }
 }
 
-// 同梱の assets をインストール先へコピーする。コピーしたら true
-// インストール先のほうが新しい（スクリプトの VERSION が同梱より後）ときは上書きしない（その場で直した版を戻さないため）
-const versionOf = (buf) => (/const VERSION = '([^']+)'/.exec(buf.toString('utf8')) || [])[1] || ''
-export function syncAssets(dir, srcDir = SRC_DIR) {
-  const dest = path.join(dir, 'chat-ui-enhance')
-  fs.mkdirSync(dest, { recursive: true })
-  const srcJs = fs.readFileSync(path.join(srcDir, 'chat-ui-enhance.js'))
-  const destJs = path.join(dest, 'chat-ui-enhance.js')
-  if (fs.existsSync(destJs)) {
-    const have = versionOf(fs.readFileSync(destJs)), ship = versionOf(srcJs)
-    if (have && have.localeCompare(ship, 'en', { numeric: true }) > 0) return false
+function isStrictlyNewer(existingVer, ourVer) {
+  const parse = (v) => {
+    const m = String(v || '').trim().match(/^(\d+)\.(\d+)\.(\d+)/)
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
   }
-  let copied = false
-  const revisions = { version: versionOf(srcJs) }
-  for (const name of ASSETS) {
-    const to = path.join(dest, name)
-    const data = name.endsWith('.js') ? srcJs : fs.readFileSync(path.join(srcDir, name))
-    revisions[name.endsWith('.js') ? 'js' : 'css'] = createHash('sha256').update(data).digest('hex').slice(0, 16)
-    if (fs.existsSync(to) && fs.readFileSync(to).equals(data)) continue
-    fs.mkdirSync(path.dirname(to), { recursive: true })
-    writeAtomic(to, data)
-    copied = true
-  }
-  // Publish after both assets are committed so the renderer cannot see a partial update.
-  const revisionPath = path.join(dest, 'asset-revisions.js')
-  // 旧名で動いている画面にも新しい版を読み込ませる（読み込まれた新しい版が旧名の処理を止める）
-  const revisionSource = Buffer.from(`(window.__cue || window.__${LEGACY})?.receiveAssetVersions?.(${JSON.stringify(revisions)});\n`)
-  if (!fs.existsSync(revisionPath) || !fs.readFileSync(revisionPath).equals(revisionSource)) {
-    writeAtomic(revisionPath, revisionSource)
-  }
-  for (const stale of ['antigravity-usage', 'antigravity-icon.png']) {
-    const stalePath = path.join(dest, stale)
-    if (fs.existsSync(stalePath)) {
-      try { fs.rmSync(stalePath, { recursive: true, force: true }) } catch {}
-    }
-  }
-  return copied
+  const a = parse(existingVer)
+  const b = parse(ourVer)
+  if (!a || !b) return false
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]
+  return false
+}
+function readExistingModuleMeta(dst) {
+  try { return JSON.parse(fs.readFileSync(path.join(dst, 'module.json'), 'utf8')) } catch { return null }
 }
 
-// <head> 内の行頭の空白をちょうど need バイト削る（Electron は app.asar の目録のサイズで読むため、サイズを変えられない）
-export function stripHeadIndent(buf, need) {
-  const s = buf.toString('latin1')
-  const headOpen = /<head(?:\s[^>]*)?>/i.exec(s)
-  const headClose = /<\/head>/i.exec(s)
-  if (!headOpen || !headClose || headClose.index < headOpen.index) return null
-  const h0 = headOpen.index, h1 = headClose.index
-  const lines = s.slice(h0, h1).split('\n')
-  let avail = 0
-  for (const l of lines.slice(1)) avail += l.length - l.replace(/^[ \t]+/, '').length
-  if (avail < need) return null
-  const out = [lines[0]]
-  for (const l of lines.slice(1)) {
-    const indent = l.length - l.replace(/^[ \t]+/, '').length
-    const cut = Math.min(indent, need)
-    need -= cut
-    out.push(l.slice(cut))
+export function publishModule(dir, srcDir = SRC_DIR) {
+  const dst = moduleDir(dir)
+  const existingMeta = readExistingModuleMeta(dst)
+  if (existingMeta && isStrictlyNewer(existingMeta.version, MODULE_VERSION)) return existingMeta
+  fs.mkdirSync(dst, { recursive: true })
+  const hash = createHash('sha256')
+  const files = ['chat-ui-enhance.js', 'chat-ui-enhance.css']
+  for (const f of files) {
+    const buf = fs.readFileSync(path.join(srcDir, f))
+    hash.update(f).update(buf)
+    writeAtomic(path.join(dst, f), buf)
   }
-  return Buffer.from(s.slice(0, h0) + out.join('\n') + s.slice(h1), 'latin1')
+  const meta = {
+    id: 'chat-ui-enhance',
+    pluginKey: PLUGIN_KEY,
+    version: MODULE_VERSION,
+    loaderApi: 1,
+    layer: 'theme',
+    priority: 20,
+    requires: { 'ui-runtime': '^1.0.0' },
+    scripts: ['chat-ui-enhance.js'],
+    styles: ['chat-ui-enhance.css'],
+    rev: hash.digest('hex').slice(0, 16),
+  }
+  writeAtomic(path.join(dst, 'module.json'), Buffer.from(JSON.stringify(meta, null, 2) + '\n', 'utf8'))
+  return meta
 }
 
-function renderPatchedIndex(orig, version, make = block) {
-  const ins = make(version)
-  const trimmed = stripHeadIndent(orig, ins.length)
-  if (!trimmed) return null
-  const closeMatch = /<\/head>/i.exec(trimmed.toString('latin1'))
-  if (!closeMatch) return null
-  const at = closeMatch.index
-  return Buffer.concat([trimmed.subarray(0, at), ins, trimmed.subarray(at)])
+export function unpublishModule(dir) {
+  const dst = moduleDir(dir)
+  if (!fs.existsSync(dst)) return 'already-clean'
+  fs.rmSync(dst, { recursive: true, force: true })
+  return 'removed'
 }
 
-function matchesBackup(current, backup) {
-  const s = current.toString('latin1')
-  return PATCHES.some(({ marker, block: make }) => {
-    const m = marker.exec(s)
-    return Boolean(m && renderPatchedIndex(backup, m[1], make)?.equals(current))
-  })
-}
-
-export function ensurePatched(index) {
-  const cur = fs.readFileSync(index)
-  if (cur.includes(MARK)) return 'ok'
-  const bak = backupPath(index)
-  const foundBak = existingBackup(index)
-  const alreadyPatched = isPatched(cur)
-  let orig = cur
-  if (alreadyPatched) {
-    if (!foundBak) return 'no-original'
-    orig = fs.readFileSync(foundBak)
-    if (isPatched(orig) || !matchesBackup(cur, orig)) return 'backup-mismatch'
-  }
-  const next = renderPatchedIndex(orig, VERSION)
-  if (!next) return 'no-room'
-  if (next.length !== orig.length) return 'size-mismatch'
-  if (!alreadyPatched || foundBak !== bak) writeAtomic(bak, orig)
-  writeAtomic(index, next, '.cue-tmp')
-  if (foundBak && foundBak !== bak) fs.unlinkSync(foundBak)
-  return 'patched'
-}
-
-// Orca 本体への変更を安全に元に戻す（index.html のバックアップ復元 + chat-ui-enhance フォルダ削除）
-export function restoreOrca(dir) {
-  const index = indexPath(dir)
-  const assetsDir = path.join(dir, 'chat-ui-enhance')
-  let changed = false
-
-  if (!fs.existsSync(index)) return 'index-missing'
-  const cur = fs.readFileSync(index)
-  if (isPatched(cur)) {
-    const bak = existingBackup(index)
-    if (!bak) return 'backup-missing'
-    const orig = fs.readFileSync(bak)
-    if (isPatched(orig)) return 'backup-invalid'
-    if (orig.length !== cur.length) return 'size-mismatch'
-    if (!matchesBackup(cur, orig)) return 'backup-mismatch'
-    writeAtomic(index, orig, '.cue-tmp')
-    changed = true
-  }
-  for (const bak of [backupPath(index), legacyBackupPath(index)]) {
-    if (fs.existsSync(bak)) {
-      fs.unlinkSync(bak)
-      changed = true
-    }
-  }
-  if (fs.lstatSync(assetsDir, { throwIfNoEntry: false })?.isDirectory()) {
-    for (const asset of [...ASSETS, 'asset-revisions.js']) {
-      const file = path.join(assetsDir, asset)
-      const info = fs.lstatSync(file, { throwIfNoEntry: false })
-      if (!info || info.isDirectory()) continue
-      fs.unlinkSync(file)
-      changed = true
-    }
-    if (!fs.readdirSync(assetsDir).length) fs.rmdirSync(assetsDir)
-  }
-  return changed ? 'restored' : 'already-clean'
-}
-
-// お知らせは Orca のステータスバーに出す（クリックで閉じる）。
-// 当て直した直後の画面にはまだ Chat UI Enhance のスクリプトが入っていないため、画面の中に出せるのはここだけ。
 async function showNotice(orca, text, tooltip) {
   const item = { id: 'notice', text, tooltip, tone: 'warning', visible: true }
   try { await orca.host.call('statusBar.update', item) }
@@ -202,8 +92,8 @@ async function showNotice(orca, text, tooltip) {
 
 const escapeSearchLike = (text) => text.replace(/[\\%_]/g, '\\$&')
 const normalizeSearchPath = (value) => {
-  const path = value.trim().replace(/\\/g, '/')
-  return path.replace(/\/+$/, '').toLowerCase() || (path.startsWith('/') ? '/' : '')
+  const normalized = value.trim().replace(/\\/g, '/')
+  return normalized.replace(/\/+$/, '').toLowerCase() || (normalized.startsWith('/') ? '/' : '')
 }
 
 function orcaDataDir() {
@@ -520,24 +410,6 @@ export default async function activate(orca) {
     return args?.op === 'list-worker-sessions' ? listOrchestrationWorkerSessionIds(args) : searchCjkSessions(args)
   })
   orca.commands.register('dismiss-notice', () => orca.host.call('statusBar.update', { id: 'notice', visible: false }).catch(() => {}))
-  orca.commands.register('restore-orca', async () => {
-    let status
-    try {
-      status = restoreOrca(orcaDir())
-    } catch (e) {
-      status = 'error: ' + (e && e.message ? e.message : String(e))
-    }
-    orca.log(`chat-ui-enhance restore: ${status}`)
-    if (status === 'restored') {
-      await showNotice(orca, msg('Chat UI Enhance: 元に戻しました（再起動で反映）', 'Chat UI Enhance: Restored (restart to apply)'),
-        msg('プラグインを無効化してから Orca を再起動してください。', 'Disable the plugin, then restart Orca.'))
-    } else if (status === 'already-clean') {
-      await showNotice(orca, msg('Chat UI Enhance: 元に戻す変更はありません', 'Chat UI Enhance: Nothing to restore'), msg('クリックで閉じる', 'Click to dismiss'))
-    } else {
-      const detail = status === 'backup-mismatch' ? msg('現在の index.html がバックアップと一致しません。', 'Current index.html does not match the backup.') : status
-      await showNotice(orca, msg('Chat UI Enhance: 元に戻せませんでした', 'Chat UI Enhance: Restore failed'), detail)
-    }
-  })
   let result = 'skipped', copied = false, restoreStatus = null, autoRestore = true
   let compat = { ok: true, skipped: true, fingerprint: '', missing: [] }
   try {
@@ -547,10 +419,11 @@ export default async function activate(orca) {
     const prevFp = await orca.storage?.get?.(COMPAT_FINGERPRINT_KEY).catch(() => null)
     compat = checkOrcaCompat(dir, { previousFingerprint: typeof prevFp === 'string' ? prevFp : '' })
     if (!compat.ok && autoRestore) {
-      restoreStatus = restoreOrca(dir)
+      restoreStatus = unpublishModule(dir) === 'removed' ? 'restored' : 'already-clean'
     } else {
-      copied = syncAssets(dir)
-      result = ensurePatched(indexPath(dir))
+      publishModule(dir)
+      copied = true
+      result = 'ok'
       if (compat.ok && !compat.skipped && compat.fingerprint) {
         await orca.storage?.set?.(COMPAT_FINGERPRINT_KEY, compat.fingerprint).catch(() => {})
       }

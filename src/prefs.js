@@ -1,22 +1,10 @@
-  // 旧名（__orcajp*）で動いている前の版を止める。asset の差し替えで読み込まれたときだけ当たる
-  {
-    const legacy = '__orca' + 'jp'
-    for (const name of ['Hist', 'Edit', 'Usage', 'Fmt', 'Prefs']) {
-      try { window[legacy + name]?.stop?.() } catch {}
-      delete window[legacy + name]
-    }
-    try { window[legacy]?.stopUpdateCheck?.() } catch {}
-    delete window[legacy]
-    delete window[legacy + 'StartupRefresh']
-    document.documentElement?.classList.remove('orca' + 'jp-no-hover-actions')
-  }
   // 0. プラグイン設定の同期（取得できない環境では各設定の既定値を使う）
   const PREFS_REV = 10
   if (window.__cuePrefs?.rev !== PREFS_REV) {
     if (window.__cuePrefs) {
       window.__cuePrefs.stop?.()
       // 設定の購読先が変わるので、同じ版の機能も配布 JS の読み直しで再初期化する。
-      for (const name of ['__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueNewChat', '__cueSuggest']) {
+      for (const name of ['__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueNewChat']) {
         window[name]?.stop?.()
         delete window[name]
       }

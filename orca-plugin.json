@@ -2,9 +2,11 @@
   "manifestVersion": 2,
   "id": "chat-ui-enhance",
   "publisher": "tomathinn",
-  "author": { "name": "tomathinn" },
+  "author": {
+    "name": "tomathinn"
+  },
   "name": "Chat UI Enhance",
-  "version": "1.9.2",
+  "version": "2.0.0",
   "description": "左サイドバーとチャット画面を整理し、会話履歴・日本語検索・発言編集・No Worktree Mode を追加します。",
   "repository": "https://github.com/tomate045/orca-chat-ui-enhance",
   "engines": {
@@ -81,10 +83,6 @@
         "title": "Chat UI Enhance: お知らせを閉じる"
       },
       {
-        "id": "restore-orca",
-        "title": "Chat UI Enhance: Orca 本体の変更を元に戻す"
-      },
-      {
         "id": "toggle-project-worktrees",
         "title": "Chat UI Enhance: このプロジェクトのワークツリー作成を切り替え",
         "when": "workspace"
@@ -102,8 +100,14 @@
     ]
   },
   "capabilities": [
-    { "kind": "settings:own" },
-    { "kind": "storage:own" },
-    { "kind": "workspace:read" }
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    }
   ]
 }

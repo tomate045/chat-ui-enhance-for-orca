@@ -139,14 +139,14 @@ nav:is([data-app-rail-nav], [aria-label="App navigation"], :has([data-app-rail-i
 /* master の行の印: 中心をアイコンの列（69）に乗せ、文字は 84 のまま（幅 14 + 前後 4.5 / 5.5 で元の 20 + 4 と同じ幅） */
 [data-worktree-card-parent-content] > [data-worktree-card-status-slot] { width: 14px !important; margin-left: 4.5px; margin-right: 5.5px !important; }
 
-/* ---------- 1. チャットの文字（Orca の設定値より優先） ---------- */
+/* ---------- 1. チャットの文字 ---------- */
 /* 本文の段（max-width）の中で、Orca が文字の前後に取っている余白。本文・入力欄・下の情報行はこの線にそろえる */
 .native-chat-appearance, .native-chat-composer-gutter { --cue-chat-inset: 6px; }
+/* 文字の大きさと行の高さは Orca の設定（既定 13 / 20）に任せる。
+   ここで --chat-font-size / --chat-line-height を固定すると、回答の本文だけ Orca の --chat-prose-line-height（20）のまま残り、
+   吹き出し・入力欄（24）と行の高さがずれるうえ、設定画面の文字サイズも効かなくなる */
 .native-chat-appearance {
   --chat-font-family: "Geist", "Noto Sans JP", "Yu Gothic UI", "Meiryo UI", sans-serif !important;
-  --chat-font-size: 14px !important;
-  --chat-line-height: 24px !important;
-  --chat-code-font-size: 12px !important;
   --chat-content-max-width: 46rem !important;
   --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "Noto Sans JP", "Yu Gothic UI", monospace;
   --chat-canvas: var(--cue-paper) !important;   /* チャットの地 = パネルの色 */
@@ -296,6 +296,48 @@ button[data-native-chat-jump-latest]:hover {
   padding-top: 4px !important;
   min-height: 52px;
 }
+
+/* ---------- 5-2. 入力欄と入れ替わるカード（許可確認・質問） ----------
+   入力欄の代わりに出るので、入力欄のカードと同じ位置・形にする:
+   左右は本文の段から 10 外（5. と同じ張り出し）、下端は入力欄のカードの下端（下余白 10 ＋ 情報行 8 + 22 = 40）、
+   角丸 14・線なし・lift-soft の影・入力欄の地の色。
+   許可確認カードは単独表示（.rounded-lg のもの）だけ。ワーカー一覧に入ったカードとサブエージェントのシートの中は Orca のまま */
+:is(div:has(> div > [data-native-chat-approval-card].rounded-lg), [data-native-chat-question-card] > div):not([data-native-chat-subagent-sheet] *) {
+  max-width: calc(var(--chat-content-max-width) + 32px) !important;
+  margin-inline: auto !important;
+  padding: 6px 16px 40px !important;   /* 上は 5. の入力欄と同じ 6 */
+  scrollbar-gutter: auto !important;   /* 左右にスクロールバー分の幅を取らない（入力欄と同じ幅にする） */
+}
+div:has(> [data-native-chat-approval-card].rounded-lg):not([data-native-chat-subagent-sheet] *) {
+  max-width: none !important;
+  padding-inline: 0 !important;
+}
+:is([data-native-chat-approval-card].rounded-lg, [data-native-chat-question-card] > div > div):not([data-native-chat-subagent-sheet] *) {
+  margin-inline: calc(var(--cue-chat-inset, 6px) - 16px) !important;
+}
+:is([data-native-chat-approval-card].rounded-lg, .native-chat-question-card-surface:not(.rounded-t-none)):not([data-native-chat-subagent-sheet] *) {
+  border-radius: var(--cue-radius-xl) !important;
+  border-color: transparent !important;
+  background: var(--chat-composer-surface) !important;
+  box-shadow: var(--cue-shadow-lift-soft) !important;
+}
+/* 許可確認カードの小さい版（ツールの許可）: 上下左右の余白を入力欄と同じ 12 / 16 に。
+   下の入力行は枠いっぱいに線を引き、文字は見出しの文字の線（左余白 16 ＋ アイコン分 20）にそろえる */
+[data-native-chat-approval-card].rounded-lg.gap-1\.5 { padding: 12px 16px !important; gap: 8px !important; }
+[data-native-chat-approval-card].rounded-lg.gap-1\.5 > .border-t {
+  margin: 4px -16px -12px !important;
+  padding: 8px 12px 8px 36px !important;
+}
+/* コマンド: コードの地に載せる。行数の省略（line-clamp）がはみ出さないよう、余白は透明な枠線で取る */
+[data-native-chat-approval-card] [data-native-chat-approval-detail],
+[data-native-chat-approval-card] [data-native-chat-approval-detail] + .font-mono {
+  border: solid transparent;
+  border-width: 6px 10px;
+  border-radius: var(--cue-radius-md);
+  background: var(--chat-code-surface);
+}
+/* 「詳細」: ボタンの内側の余白ぶん左へ戻し、文字を本文の線にそろえる */
+[data-native-chat-approval-card] button[aria-expanded].px-1\.5 { margin-left: -6px; }
 
 /* =====================================================================
    v4「背景とパネル」— 左右のパネル・タブ列・ステータスバーを 1 枚の背景にそろえ、
@@ -998,7 +1040,7 @@ button[data-sidebar-section-fold]:hover ~ [data-sidebar-section-title] + span:ha
    Orca 1.4.294 のユーザー発言下（can-hover:absolute top-full h-4）の張り付き・窮屈さをほどき、最新発言と常時表示設定も復元する */
 .cue-actrow { transition: opacity var(--cue-ease); }
 [data-native-chat-message-author="user"] > [data-native-chat-find-skip] {
-  top: calc(100% + 3px) !important;
+  top: calc(100% + 1px) !important;   /* 吹き出しの下端からアイコンまで 7（回答の本文の文字からアイコンまでと同じ） */
   height: auto !important;
   min-height: var(--cue-h-mini);
 }
@@ -1010,6 +1052,24 @@ html:not(.cue-no-hover-actions) :is([data-native-chat-message-author="user"], [d
 :is([data-native-chat-message-author="user"], [data-native-chat-rewind-item]):is(:last-child, .cue-editing) > [data-native-chat-find-skip] {
   opacity: 1 !important;
   pointer-events: auto !important;
+}
+/* 自分の発言の操作行も、回答の操作行と同じだけ場所を取る。
+   回答の操作行は普通の行として「本文 → 7 → アイコン → 5 → 行の終わり → 16（行の間）」と並ぶが、
+   自分の発言の操作行は吹き出しの下（1）に浮いていて場所を取らず、次の行がアイコンのすぐ下に来る（重なることもある）。
+   浮いている操作行の分（1 ＋ 行の高さ 24）を margin で吹き出しの下に取り、同じ並びにする。
+   margin なので操作行の位置は変わらない。行は flow-root なので高さに含まれ、仮想スクロールの計測とも合う */
+html:not(.cue-no-hover-actions) :is([data-native-chat-message-author="user"], [data-native-chat-rewind-item]):has(> [data-native-chat-find-skip].can-hover\:absolute) {
+  margin-bottom: calc(1px + var(--cue-h-chip));
+}
+/* 回答の操作行: Orca は本文の次の行の位置にそのまま置くため、本文の続きの 1 行に見える。
+   8 下げて、文字からアイコンまでを行の間のすき間（約 10）よりはっきり広い 15 にする。
+   自分の発言と同じ 23 にはしない。吹き出しには枠があり、目は枠からアイコンまで（7）で近さを測るので、枠のない本文で 23 空けると離れて見える。
+   いちばん新しい回答では普通の行、それ以外はホバーで浮く（top-full）ので、浮くほうも同じ位置に出して同じだけ場所を取る
+   （次の発言が来て浮く表示に替わっても高さが変わらない） */
+[data-native-chat-message-author="agent"] > [data-native-chat-reply-actions]:not(.can-hover\:absolute) { margin-top: 8px; }
+[data-native-chat-message-author="agent"] > [data-native-chat-reply-actions].can-hover\:absolute { top: calc(100% + 8px) !important; }
+[data-native-chat-message-author="agent"]:has(> [data-native-chat-reply-actions].can-hover\:absolute) {
+  margin-bottom: calc(8px + var(--cue-h-chip));
 }
 html.cue-no-hover-actions [data-native-chat-message-author="user"] > [data-native-chat-find-skip] {
   position: static !important;
@@ -1695,110 +1755,6 @@ mark.cue-vs-hl {
   [data-worktree-card-surface]:is(:has([data-worktree-card-hover-trigger]:is(:hover, :focus-within), .compact-agent-summary-button:is(:hover, :focus-visible)), .cue-nc-open) .cue-wt-newchat,
   [data-repo-header-id].cue-flat-repo:is(:hover, :focus-within, .cue-nc-open) .cue-wt-newchat { opacity: 0; }
 }
-
-/* ---------- 12. Chat Prompt Suggest 連携（ゴーストテキスト＋設定画面の動的 UI） ---------- */
-/* CUE ゴーストテキスト表示中は TipTap 標準プレースホルダーを隠す */
-.cue-has-suggest p.is-editor-empty:only-child::before { opacity: 0 !important; }
-/* プラグイン側でオフ／差し替え指定したチャットでは Orca 標準の提案オーバーレイを隠す */
-.cue-hide-native-suggest > div.pointer-events-none:not(.cue-ghost-suggest) { display: none !important; }
-.cue-hide-native-suggest p.is-editor-empty:only-child::before { color: var(--cue-fg-faint) !important; }
-
-.cue-ghost-suggest {
-  pointer-events: none;
-  position: absolute;
-  inset: 4px 8px;
-  overflow: hidden;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  white-space: break-spaces;
-  word-break: break-word;
-  color: var(--cue-fg-faint);
-}
-.cue-ghost-text { color: inherit; }
-.cue-ghost-tab {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  margin-left: 6px;
-  padding: 0 5px;
-  height: 18px;
-  vertical-align: middle;
-  border: 1px solid var(--cue-hair);
-  border-radius: var(--cue-radius-xs);
-  background: var(--cue-paper);
-  color: var(--cue-fg-muted);
-  font: inherit;
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0.85;
-  transition: opacity var(--cue-ease), color var(--cue-ease);
-}
-.cue-ghost-tab:hover { opacity: 1; color: var(--foreground); }
-.cue-ghost-tab kbd { font: inherit; }
-
-/* 設定画面の動的モデル選択・エージェント別設定 */
-.cue-ps-raw-hidden,
-.cue-ps-row-hidden { display: none !important; }
-.cue-ps-model-picker {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.cue-ps-select {
-  height: 30px;
-  min-width: 196px;
-  max-width: 240px;
-  padding: 0 8px;
-  border: 1px solid var(--cue-hair);
-  border-radius: var(--cue-radius-sm);
-  background: var(--cue-paper);
-  color: var(--foreground);
-  font: inherit;
-  font-size: var(--cue-text-label);
-  cursor: pointer;
-}
-.cue-ps-select-sm { min-width: 128px; max-width: 150px; height: 26px; }
-.cue-ps-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 1px solid var(--cue-hair);
-  border-radius: var(--cue-radius-sm);
-  background: var(--cue-paper);
-  color: var(--cue-fg-muted);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-  transition: background-color var(--cue-ease), color var(--cue-ease);
-}
-.cue-ps-icon-btn:hover { background: var(--cue-fill-hover); color: var(--foreground); }
-.cue-ps-icon-btn:disabled { opacity: 0.45; cursor: default; }
-
-.cue-ps-agent-box { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
-.cue-ps-agent-list { display: flex; flex-direction: column; gap: 4px; }
-.cue-ps-agent-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 8px;
-  border-radius: var(--cue-radius-sm);
-  background: var(--cue-fill-hover);
-}
-.cue-ps-agent-name { font-size: var(--cue-text-label); color: var(--foreground); }
-.cue-ps-mixed-warn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 2px 0;
-  font-size: var(--cue-text-meta);
-  color: var(--cue-warn);
-}
-.cue-ps-mixed-warn svg { flex: none; }
 
 /* A10 新しいチャットのホーム: 面と仮想タブは 140ms でふわっと、中身は下 6px から 140ms で収まる。閉じるとき（el.remove）は即座に */
 @starting-style {
