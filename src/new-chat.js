@@ -527,7 +527,7 @@
           strip.append(view.tab)
           view.tab.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
         }
-      } else {
+      } else if (!inRetainedPane) {
         view.root.dataset.cueHomeStandalone = 'true'
         if (!view.standaloneStrip) {
           const bar = document.createElement('div')
@@ -536,6 +536,11 @@
         }
         if (view.root.firstElementChild !== view.standaloneStrip) view.root.prepend(view.standaloneStrip)
         if (view.standaloneStrip.lastElementChild !== view.tab) view.standaloneStrip.append(view.tab)
+      } else {
+        delete view.root.dataset.cueHomeStandalone
+        view.standaloneStrip?.remove()
+        view.standaloneStrip = null
+        if (view.tab.isConnected) view.tab.remove()
       }
     }
     const syncHome = (view) => {
