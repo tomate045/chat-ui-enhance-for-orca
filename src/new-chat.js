@@ -1,5 +1,5 @@
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 15
+  const NEW_CHAT_REV = 16
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -11,6 +11,7 @@
     const paneHostSelector = '[data-retained-pane-host], [data-workspace-shell-content]'
     const homeGroupSelector = '[data-workspace-shell-content]'
     const tabStripSelector = '[data-tab-group-strip-id] .terminal-tab-strip'
+    const titlebarTabsSelector = '.titlebar #titlebar-tabs'
     const navigationSelector = '.compact-agent-row, .terminal-tab-strip [data-tab-id]'
     const byWorktreeKey = 'cue:last-agent-by-wt'
     const lastAgentKey = 'cue:last-agent'
@@ -513,34 +514,24 @@
       }
       return true
     }
+    const isUsableTitlebarSlot = (el) => {
+      const bar = el?.closest?.('.titlebar')
+      return Boolean(bar && isUsablePane(bar))
+    }
     const attachHomeTab = (view) => {
       const group = view.root.closest(homeGroupSelector)
       const strip = (group && [...group.querySelectorAll(tabStripSelector)].find(isUsablePane))
         ?? [...document.querySelectorAll(tabStripSelector)].find(isUsablePane)
+        ?? (group && [...group.querySelectorAll(titlebarTabsSelector)].find(isUsableTitlebarSlot))
+        ?? [...document.querySelectorAll(titlebarTabsSelector)].find(isUsableTitlebarSlot)
         ?? null
-      const inRetainedPane = Boolean(view.root.parentElement?.matches?.('[data-retained-pane-host]'))
-      if (strip && inRetainedPane) {
-        delete view.root.dataset.cueHomeStandalone
-        view.standaloneStrip?.remove()
-        view.standaloneStrip = null
+      if (strip) {
         if (strip.lastElementChild !== view.tab) {
           strip.append(view.tab)
           view.tab.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
         }
-      } else if (!inRetainedPane) {
-        view.root.dataset.cueHomeStandalone = 'true'
-        if (!view.standaloneStrip) {
-          const bar = document.createElement('div')
-          bar.className = 'cue-home-strip'
-          view.standaloneStrip = bar
-        }
-        if (view.root.firstElementChild !== view.standaloneStrip) view.root.prepend(view.standaloneStrip)
-        if (view.standaloneStrip.lastElementChild !== view.tab) view.standaloneStrip.append(view.tab)
-      } else {
-        delete view.root.dataset.cueHomeStandalone
-        view.standaloneStrip?.remove()
-        view.standaloneStrip = null
-        if (view.tab.isConnected) view.tab.remove()
+      } else if (view.tab.isConnected) {
+        view.tab.remove()
       }
     }
     const syncHome = (view) => {

@@ -1467,16 +1467,9 @@ mark.cue-vs-hl {
   transition: opacity var(--cue-dur-pop) var(--cue-ease-out);
 }
 .cue-home[hidden] { display: none !important; }
-.cue-home[data-cue-home-standalone="true"] {
-  z-index: 5; flex-direction: column; padding: 0;
-}
-.cue-home[data-cue-home-standalone="true"] > .cue-home-panel { margin: 0 6px 6px; }
-.cue-home-strip {
-  flex: none; box-sizing: border-box;
-  height: var(--cue-top); padding-top: calc(2 * var(--cue-top-axis) - var(--cue-top));
-  padding-inline: 6px; padding-right: calc(var(--window-controls-width, 0px) + 48px);
-  display: flex; align-items: center; gap: 2px;
-  background: var(--cue-desk); -webkit-app-region: drag;
+/* タブ 0 件（.titlebar 36px の直下）のときも、パネル上端をタブあり時（--cue-top: 43px）に揃える */
+.titlebar + div .cue-home {
+  padding-top: calc(var(--cue-top) - var(--app-header-height, 36px));
 }
 .cue-home-panel {
   flex: 1 1 auto; min-width: 0; min-height: 0; box-sizing: border-box;
@@ -1629,6 +1622,12 @@ mark.cue-vs-hl {
   color: var(--cue-fg-muted) !important; font-weight: 400 !important;
 }
 .terminal-tab-strip:has(.cue-home-tab) [data-tab-id][data-active="true"]:hover { background: var(--cue-fill-hover) !important; color: var(--foreground) !important; }
+/* タブ 0 件時は .titlebar 内の #titlebar-tabs に仮想タブを置き、タブあり時と同じ位置・高さ（中心 21.5px・左 6px）に揃える */
+.titlebar:has(.cue-home-tab) { position: relative; z-index: 35; }
+.titlebar #titlebar-tabs:has(.cue-home-tab) {
+  visibility: visible !important; pointer-events: auto !important;
+  display: flex !important; align-items: center !important; gap: 2px; padding-inline: 6px;
+}
 .cue-home-tab {
   box-sizing: border-box; flex: 0 1 220px; min-width: 120px; max-width: 220px; height: var(--cue-h-icon);
   display: inline-flex; align-items: center; gap: 6px; padding: 0 6px 0 var(--cue-inset);
