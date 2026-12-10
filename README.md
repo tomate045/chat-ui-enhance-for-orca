@@ -1,4 +1,4 @@
-# Chat UI Enhance
+# Chat UI Enhance for Orca
 
 Windows 版 Orca（1.4.274+）の左サイドバーとチャット画面を使いやすく整えるプラグインです。
 
@@ -27,13 +27,13 @@ v2.0.0 から、複数 UI プラグインの競合を防ぐため以下の 2 つ
 - **Orca の設定画面から**: 「設定 → プラグイン → プラグインを追加」で以下の 3 つのリポジトリ URL を順に追加
   1. `https://github.com/tomate045/ui-module-loader-for-orca`
   2. `https://github.com/tomate045/ui-runtime-for-orca`
-  3. `https://github.com/tomate045/orca-chat-ui-enhance`
+  3. `https://github.com/tomate045/chat-ui-enhance-for-orca`
 - **CLI から**:
 
 ```powershell
 orca plugin install https://github.com/tomate045/ui-module-loader-for-orca
 orca plugin install https://github.com/tomate045/ui-runtime-for-orca
-orca plugin install https://github.com/tomate045/orca-chat-ui-enhance
+orca plugin install https://github.com/tomate045/chat-ui-enhance-for-orca
 ```
 
 3 つすべてを有効化後、Orca を 1 回再起動してください。
