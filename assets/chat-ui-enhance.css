@@ -1419,7 +1419,7 @@ mark.cue-vs-hl {
   padding-left: var(--cue-inset) !important;
   border-block-width: 0 !important;
 }
-[data-worktree-id].cue-flat-wt :is([data-compact-agent-list], .cue-hist-own, .compact-agent-expansion-content) {
+[data-worktree-id].cue-flat-wt :is([data-compact-agent-list], .cue-hist-own, .compact-agent-summary-panel, .compact-agent-expansion-content) {
   margin-top: 0 !important;
   padding-top: 0 !important;
 }
