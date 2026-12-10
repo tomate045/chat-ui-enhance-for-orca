@@ -2519,7 +2519,7 @@
     else applyPref()
   }) }
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 14
+  const NEW_CHAT_REV = 15
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -3038,13 +3038,24 @@
       const strip = (group && [...group.querySelectorAll(tabStripSelector)].find(isUsablePane))
         ?? [...document.querySelectorAll(tabStripSelector)].find(isUsablePane)
         ?? null
-      if (strip) {
+      const inRetainedPane = Boolean(view.root.parentElement?.matches?.('[data-retained-pane-host]'))
+      if (strip && inRetainedPane) {
+        delete view.root.dataset.cueHomeStandalone
+        view.standaloneStrip?.remove()
+        view.standaloneStrip = null
         if (strip.lastElementChild !== view.tab) {
           strip.append(view.tab)
           view.tab.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
         }
-      } else if (view.tab.isConnected) {
-        view.tab.remove()
+      } else {
+        view.root.dataset.cueHomeStandalone = 'true'
+        if (!view.standaloneStrip) {
+          const bar = document.createElement('div')
+          bar.className = 'cue-home-strip'
+          view.standaloneStrip = bar
+        }
+        if (view.root.firstElementChild !== view.standaloneStrip) view.root.prepend(view.standaloneStrip)
+        if (view.standaloneStrip.lastElementChild !== view.tab) view.standaloneStrip.append(view.tab)
       }
     }
     const syncHome = (view) => {
