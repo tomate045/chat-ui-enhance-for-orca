@@ -371,6 +371,7 @@ nav.border-r { border-right-color: var(--sidebar-border) !important; }
 }
 /* 右上の右パネル開閉ボタン（右パネルが開いていればその見出し、閉じていればウィンドウ操作の左の箱）と、タブ 0 件時の .titlebar も同じ中心線 21.5 に揃える */
 .titlebar { background: var(--cue-desk) !important; border-bottom: 0 !important; }
+.right-sidebar-header-inset, .right-sidebar-header-side-inset { border-bottom: 0 !important; }
 .titlebar, .titlebar-left, .window-controls-btn, div.absolute.top-0[style*="--window-controls-width"], .right-sidebar-header-inset, .right-sidebar-header-side-inset { padding-top: calc(2 * var(--cue-top-axis) - var(--app-header-height, 36px)) !important; }
 .titlebar :is(.titlebar-left, .window-controls-btn, div.absolute.top-0[style*="--window-controls-width"]) { padding-top: 0 !important; }
 .titlebar-left { box-shadow: none !important; }
