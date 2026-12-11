@@ -10,7 +10,7 @@
   //      b) Orca の一覧が行だけの形 → その一覧の中
   //      c) Orca の一覧が無い（開いている会話が 0 件）→ 自前の一覧。開閉は直前の Orca の一覧の状態を引き継ぐ
   //    並びは最後に使った順。開いている会話（Orca の行）も同じ順に並べ替える（CSS の order）
-  const HIST_REV = 49
+  const HIST_REV = 50
   if (window.__cueHist?.rev !== HIST_REV) { whenReady(() => {
     const previousHistory = window.__cueHist
     previousHistory?.stop?.()
@@ -78,25 +78,23 @@
     const pickStore = (modules) => pickUniqueExport(modules, (v) =>
       typeof v?.getState === 'function' && 'unifiedTabsByWorktree' in v.getState())
     const isHistoryOpener = (v, s) =>
-      v.length === 2 && /kind\s*:\s*[`'"]history[`'"]\s*,\s*structuredSession\s*:/.test(s)
-    const isCapabilityCheck = (v, s) => v.length >= 2 && /\{\s*supported\s*:/.test(s) && /return\s+[A-Za-z_$][\w$]*\[0\]\s*\}/.test(s)
+      v.length === 2 && /kind\s*:\s*[`'"]history[`'"]/.test(s) && /\bstructuredSession\s*:/.test(s)
+    const isCapabilityCheck = (v, s) =>
+      v.length >= 2 && /\{\s*supported\s*:/.test(s) && /\[0\]/.test(s) && !/\bruntimeId\s*:/.test(s)
     const isSessionRpc = (v, s) => v.length === 3 && /agentSession\.rewind/.test(s) && /timeoutMs/.test(s)
-    const isCurrentRevision = (v, s) => v.length === 1
-      && /return\s+[\w$]+\.get\([^)]+\)\?\.revision\s*\?\?/.test(s)
-      && /kind\s*:\s*[`'"]environment[`'"]\s*,\s*environmentId\s*:/.test(s)
-    const resolveSessionAdapter = (targetMods, rpcMods, repoMods) => ({
-      // 解決できないホストで null を返す版だけを選ぶ。local に落とす別の export も存在する。
-      resolveTarget: pickUnique(targetMods, (v, s) => v.length === 1
-        && /return\s+([\w$]+)\s*\?\s*\1\.kind\s*===\s*[`'"]runtime[`'"]\s*\?\s*\{\s*kind\s*:\s*[`'"]environment[`'"]\s*,\s*environmentId\s*:\s*\1\.environmentId\s*\}\s*:\s*\{\s*kind\s*:\s*[`'"]local[`'"]\s*\}\s*:\s*null\b/.test(s)),
+    const isCurrentRevision = (v, s) =>
+      v.length === 1 && /\.revision\b/.test(s) && /kind\s*:\s*[`'"]environment[`'"]/.test(s) && /\benvironmentId\s*:/.test(s)
+    const resolveSessionAdapter = (rpcMods, repoMods) => ({
       currentRevision: pickUnique(rpcMods, isCurrentRevision),
-      matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /new Set/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
+      matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
       hasCapability: pickUnique(rpcMods, isCapabilityCheck),
       callRpc: pickUnique(repoMods, isSessionRpc),
     })
     const buildSessionOps = (adapter) => {
-      if (!adapter || ['resolveTarget', 'currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].some((k) => typeof adapter[k] !== 'function')) {
+      if (!adapter || ['currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].some((k) => typeof adapter[k] !== 'function')) {
         return { deleteSession: null, renameSession: null }
       }
+      const resolveTarget = typeof adapter.resolveTarget === 'function' ? adapter.resolveTarget : resolveRuntimeTarget
       const resolveRemoteOptions = async (target, session, capability) => {
         if (target.kind !== 'environment') return undefined
         const environmentId = target.environmentId
@@ -109,7 +107,7 @@
       return {
         deleteSession: async (session) => {
           if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-          const target = adapter.resolveTarget(session.hostId)
+          const target = resolveTarget(session.hostId)
           if (!target) throw new Error('host-unavailable')
           const options = await resolveRemoteOptions(target, session, 'agentSession.delete.v1')
           return adapter.callRpc(target, 'agentSession.delete', { sessionId: session.id }, options)
@@ -118,7 +116,7 @@
           const trimmed = typeof name === 'string' ? name.trim() : ''
           if (!trimmed) throw new Error('empty-name')
           if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-          const target = adapter.resolveTarget(session.hostId)
+          const target = resolveTarget(session.hostId)
           if (!target) throw new Error('host-unavailable')
           const options = await resolveRemoteOptions(target, session, null)
           return adapter.callRpc(target, 'agentSession.rename', { sessionId: session.id, name: trimmed }, options)
@@ -131,7 +129,6 @@
       mode: 'pending',
       store: false,
       open: false,
-      resolveTarget: false,
       currentRevision: false,
       matchRevision: false,
       hasCapability: false,
@@ -142,13 +139,12 @@
       diagnostics.store = !!orca.store
       diagnostics.open = typeof orca.open === 'function'
       const hasDirectOps = typeof orca.deleteSession === 'function' || typeof orca.renameSession === 'function'
-      diagnostics.resolveTarget = typeof adapter?.resolveTarget === 'function' || hasDirectOps
       diagnostics.currentRevision = typeof adapter?.currentRevision === 'function' || hasDirectOps
       diagnostics.matchRevision = typeof adapter?.matchRevision === 'function' || hasDirectOps
       diagnostics.hasCapability = typeof adapter?.hasCapability === 'function' || hasDirectOps
       diagnostics.callRpc = typeof adapter?.callRpc === 'function' || hasDirectOps
       diagnostics.mode = diagnostics.store ? 'id' : 'fallback'
-      diagnostics.missing = ['store', 'open', 'resolveTarget', 'currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].filter((k) => !diagnostics[k])
+      diagnostics.missing = ['store', 'open', 'currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].filter((k) => !diagnostics[k])
       if (warnOnMissing && diagnostics.missing.length > 0) {
         console.warn('[Chat UI Enhance] loadOrca missing:', diagnostics.missing.join(', '))
         notify({
@@ -172,16 +168,15 @@
       }
       const hrefs = [...document.querySelectorAll('link[rel="modulepreload"]')].map((l) => l.href)
       const load = (pattern) => importAll(hrefs.filter((href) => pattern.test(href)))
-      const [storeMods, openMods, targetMods, rpcMods, repoMods] = await Promise.all([
-        load(/\/store-[^/]+\.js$/),
+      const [storeMods, openMods, rpcMods, repoMods] = await Promise.all([
+        load(/\/store-(?!patch-)[^/]+\.js$/),
         load(/\/open-existing-structured-session-[^/]+\.js$/),
-        load(/\/runtime-client-target-[^/]+\.js$/),
-        load(/\/runtime-(?:rpc-call-(?!queue-)|capability-proof-)[^/]+\.js$/),
+        load(/\/runtime-rpc-call-(?!queue-)[^/]+\.js$/),
         load(/\/repo-removal-[^/]+\.js$/),
       ])
       orca.store = pickStore(storeMods)
       orca.open = pickUnique(openMods, isHistoryOpener)
-      adapter = resolveSessionAdapter(targetMods, rpcMods, repoMods)
+      adapter = resolveSessionAdapter(rpcMods, repoMods)
       Object.assign(orca, buildSessionOps(adapter))
       updateDiagnostics(adapter, hrefs.length > 0)
     }

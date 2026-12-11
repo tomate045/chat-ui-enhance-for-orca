@@ -97,6 +97,42 @@
   const isProjectWorktreeBlocked = (repoId) => Boolean(repoId &&
     (window.__cuePrefs?.isProjectWorktreeBlocked?.(repoId) ?? pref('enableNoWorktreeMode')))
 
+  // Pure parsers matching Orca's execution-host / workspace-id formats (avoids importing internal chunks).
+  const parseExecutionHost = (value) => {
+    if (typeof value !== 'string') return null
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    if (trimmed === 'local') return { kind: 'local', id: 'local' }
+    const isSsh = trimmed.startsWith('ssh:')
+    if (!isSsh && !trimmed.startsWith('runtime:')) return null
+    const raw = trimmed.slice(isSsh ? 4 : 8)
+    if (!raw || raw.includes('|')) return null
+    try {
+      const decoded = decodeURIComponent(raw)
+      if (!decoded) return null
+      return isSsh
+        ? { kind: 'ssh', id: `ssh:${raw}`, targetId: decoded }
+        : { kind: 'runtime', id: `runtime:${raw}`, environmentId: decoded }
+    } catch { return null }
+  }
+  const parseRowHost = (identity) => {
+    if (typeof identity !== 'string') return undefined
+    const sep = identity.indexOf('|')
+    if (sep <= 0) return undefined
+    return parseExecutionHost(identity.slice(0, sep))?.id
+  }
+  const resolveRuntimeTarget = (hostId) => {
+    const host = parseExecutionHost(hostId)
+    if (!host || host.id === 'runtime:unresolved-owner') return null
+    return host.kind === 'runtime'
+      ? { kind: 'environment', environmentId: host.environmentId }
+      : { kind: 'local' }
+  }
+  const workspaceKindOf = (wid) =>
+    wid === 'global-floating-terminal' ? 'floating'
+      : (typeof wid === 'string' && wid.startsWith('folder:') && wid.length > 7) ? 'folder'
+      : 'git-worktree'
+
   // Pair a mounted card only with the preceding header in its virtual section.
   const syncFlatRepoClasses = (root, state, blocked = isProjectWorktreeBlocked) => {
     const byRepo = new Map(), byWorktree = new Map()

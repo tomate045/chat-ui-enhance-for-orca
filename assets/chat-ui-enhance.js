@@ -114,6 +114,42 @@
   const isProjectWorktreeBlocked = (repoId) => Boolean(repoId &&
     (window.__cuePrefs?.isProjectWorktreeBlocked?.(repoId) ?? pref('enableNoWorktreeMode')))
 
+  // Pure parsers matching Orca's execution-host / workspace-id formats (avoids importing internal chunks).
+  const parseExecutionHost = (value) => {
+    if (typeof value !== 'string') return null
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    if (trimmed === 'local') return { kind: 'local', id: 'local' }
+    const isSsh = trimmed.startsWith('ssh:')
+    if (!isSsh && !trimmed.startsWith('runtime:')) return null
+    const raw = trimmed.slice(isSsh ? 4 : 8)
+    if (!raw || raw.includes('|')) return null
+    try {
+      const decoded = decodeURIComponent(raw)
+      if (!decoded) return null
+      return isSsh
+        ? { kind: 'ssh', id: `ssh:${raw}`, targetId: decoded }
+        : { kind: 'runtime', id: `runtime:${raw}`, environmentId: decoded }
+    } catch { return null }
+  }
+  const parseRowHost = (identity) => {
+    if (typeof identity !== 'string') return undefined
+    const sep = identity.indexOf('|')
+    if (sep <= 0) return undefined
+    return parseExecutionHost(identity.slice(0, sep))?.id
+  }
+  const resolveRuntimeTarget = (hostId) => {
+    const host = parseExecutionHost(hostId)
+    if (!host || host.id === 'runtime:unresolved-owner') return null
+    return host.kind === 'runtime'
+      ? { kind: 'environment', environmentId: host.environmentId }
+      : { kind: 'local' }
+  }
+  const workspaceKindOf = (wid) =>
+    wid === 'global-floating-terminal' ? 'floating'
+      : (typeof wid === 'string' && wid.startsWith('folder:') && wid.length > 7) ? 'folder'
+      : 'git-worktree'
+
   // Pair a mounted card only with the preceding header in its virtual section.
   const syncFlatRepoClasses = (root, state, blocked = isProjectWorktreeBlocked) => {
     const byRepo = new Map(), byWorktree = new Map()
@@ -561,7 +597,7 @@
   //      b) Orca の一覧が行だけの形 → その一覧の中
   //      c) Orca の一覧が無い（開いている会話が 0 件）→ 自前の一覧。開閉は直前の Orca の一覧の状態を引き継ぐ
   //    並びは最後に使った順。開いている会話（Orca の行）も同じ順に並べ替える（CSS の order）
-  const HIST_REV = 49
+  const HIST_REV = 50
   if (window.__cueHist?.rev !== HIST_REV) { whenReady(() => {
     const previousHistory = window.__cueHist
     previousHistory?.stop?.()
@@ -629,25 +665,23 @@
     const pickStore = (modules) => pickUniqueExport(modules, (v) =>
       typeof v?.getState === 'function' && 'unifiedTabsByWorktree' in v.getState())
     const isHistoryOpener = (v, s) =>
-      v.length === 2 && /kind\s*:\s*[`'"]history[`'"]\s*,\s*structuredSession\s*:/.test(s)
-    const isCapabilityCheck = (v, s) => v.length >= 2 && /\{\s*supported\s*:/.test(s) && /return\s+[A-Za-z_$][\w$]*\[0\]\s*\}/.test(s)
+      v.length === 2 && /kind\s*:\s*[`'"]history[`'"]/.test(s) && /\bstructuredSession\s*:/.test(s)
+    const isCapabilityCheck = (v, s) =>
+      v.length >= 2 && /\{\s*supported\s*:/.test(s) && /\[0\]/.test(s) && !/\bruntimeId\s*:/.test(s)
     const isSessionRpc = (v, s) => v.length === 3 && /agentSession\.rewind/.test(s) && /timeoutMs/.test(s)
-    const isCurrentRevision = (v, s) => v.length === 1
-      && /return\s+[\w$]+\.get\([^)]+\)\?\.revision\s*\?\?/.test(s)
-      && /kind\s*:\s*[`'"]environment[`'"]\s*,\s*environmentId\s*:/.test(s)
-    const resolveSessionAdapter = (targetMods, rpcMods, repoMods) => ({
-      // 解決できないホストで null を返す版だけを選ぶ。local に落とす別の export も存在する。
-      resolveTarget: pickUnique(targetMods, (v, s) => v.length === 1
-        && /return\s+([\w$]+)\s*\?\s*\1\.kind\s*===\s*[`'"]runtime[`'"]\s*\?\s*\{\s*kind\s*:\s*[`'"]environment[`'"]\s*,\s*environmentId\s*:\s*\1\.environmentId\s*\}\s*:\s*\{\s*kind\s*:\s*[`'"]local[`'"]\s*\}\s*:\s*null\b/.test(s)),
+    const isCurrentRevision = (v, s) =>
+      v.length === 1 && /\.revision\b/.test(s) && /kind\s*:\s*[`'"]environment[`'"]/.test(s) && /\benvironmentId\s*:/.test(s)
+    const resolveSessionAdapter = (rpcMods, repoMods) => ({
       currentRevision: pickUnique(rpcMods, isCurrentRevision),
-      matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /new Set/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
+      matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
       hasCapability: pickUnique(rpcMods, isCapabilityCheck),
       callRpc: pickUnique(repoMods, isSessionRpc),
     })
     const buildSessionOps = (adapter) => {
-      if (!adapter || ['resolveTarget', 'currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].some((k) => typeof adapter[k] !== 'function')) {
+      if (!adapter || ['currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].some((k) => typeof adapter[k] !== 'function')) {
         return { deleteSession: null, renameSession: null }
       }
+      const resolveTarget = typeof adapter.resolveTarget === 'function' ? adapter.resolveTarget : resolveRuntimeTarget
       const resolveRemoteOptions = async (target, session, capability) => {
         if (target.kind !== 'environment') return undefined
         const environmentId = target.environmentId
@@ -660,7 +694,7 @@
       return {
         deleteSession: async (session) => {
           if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-          const target = adapter.resolveTarget(session.hostId)
+          const target = resolveTarget(session.hostId)
           if (!target) throw new Error('host-unavailable')
           const options = await resolveRemoteOptions(target, session, 'agentSession.delete.v1')
           return adapter.callRpc(target, 'agentSession.delete', { sessionId: session.id }, options)
@@ -669,7 +703,7 @@
           const trimmed = typeof name === 'string' ? name.trim() : ''
           if (!trimmed) throw new Error('empty-name')
           if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-          const target = adapter.resolveTarget(session.hostId)
+          const target = resolveTarget(session.hostId)
           if (!target) throw new Error('host-unavailable')
           const options = await resolveRemoteOptions(target, session, null)
           return adapter.callRpc(target, 'agentSession.rename', { sessionId: session.id, name: trimmed }, options)
@@ -682,7 +716,6 @@
       mode: 'pending',
       store: false,
       open: false,
-      resolveTarget: false,
       currentRevision: false,
       matchRevision: false,
       hasCapability: false,
@@ -693,13 +726,12 @@
       diagnostics.store = !!orca.store
       diagnostics.open = typeof orca.open === 'function'
       const hasDirectOps = typeof orca.deleteSession === 'function' || typeof orca.renameSession === 'function'
-      diagnostics.resolveTarget = typeof adapter?.resolveTarget === 'function' || hasDirectOps
       diagnostics.currentRevision = typeof adapter?.currentRevision === 'function' || hasDirectOps
       diagnostics.matchRevision = typeof adapter?.matchRevision === 'function' || hasDirectOps
       diagnostics.hasCapability = typeof adapter?.hasCapability === 'function' || hasDirectOps
       diagnostics.callRpc = typeof adapter?.callRpc === 'function' || hasDirectOps
       diagnostics.mode = diagnostics.store ? 'id' : 'fallback'
-      diagnostics.missing = ['store', 'open', 'resolveTarget', 'currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].filter((k) => !diagnostics[k])
+      diagnostics.missing = ['store', 'open', 'currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].filter((k) => !diagnostics[k])
       if (warnOnMissing && diagnostics.missing.length > 0) {
         console.warn('[Chat UI Enhance] loadOrca missing:', diagnostics.missing.join(', '))
         notify({
@@ -723,16 +755,15 @@
       }
       const hrefs = [...document.querySelectorAll('link[rel="modulepreload"]')].map((l) => l.href)
       const load = (pattern) => importAll(hrefs.filter((href) => pattern.test(href)))
-      const [storeMods, openMods, targetMods, rpcMods, repoMods] = await Promise.all([
-        load(/\/store-[^/]+\.js$/),
+      const [storeMods, openMods, rpcMods, repoMods] = await Promise.all([
+        load(/\/store-(?!patch-)[^/]+\.js$/),
         load(/\/open-existing-structured-session-[^/]+\.js$/),
-        load(/\/runtime-client-target-[^/]+\.js$/),
-        load(/\/runtime-(?:rpc-call-(?!queue-)|capability-proof-)[^/]+\.js$/),
+        load(/\/runtime-rpc-call-(?!queue-)[^/]+\.js$/),
         load(/\/repo-removal-[^/]+\.js$/),
       ])
       orca.store = pickStore(storeMods)
       orca.open = pickUnique(openMods, isHistoryOpener)
-      adapter = resolveSessionAdapter(targetMods, rpcMods, repoMods)
+      adapter = resolveSessionAdapter(rpcMods, repoMods)
       Object.assign(orca, buildSessionOps(adapter))
       updateDiagnostics(adapter, hrefs.length > 0)
     }
@@ -2510,7 +2541,7 @@
     else applyPref()
   }) }
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 18
+  const NEW_CHAT_REV = 19
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -2567,70 +2598,63 @@
     }
     const fnSource = (value) => Function.prototype.toString.call(value)
     const fnWith = (values, ...patterns) => pickUnique(values, (value) =>
-      typeof value === 'function' && patterns.every((pattern) => pattern.test(fnSource(value))))
+      typeof value === 'function' && patterns.every((pattern) => typeof pattern === 'function' ? pattern(value, fnSource(value)) : pattern.test(fnSource(value))))
 
     const loadOrca = async () => {
       const urls = [...new Set([...document.querySelectorAll('link[rel="modulepreload"]')].map((link) => link.href))]
-      const modules = await Promise.all(urls.filter((url) =>
-        /\/(?:worktree-activation|structured-agent-session-launch|launch-agent-in-new-tab|repo-removal|agent-launch-settings-transport|use-host-agent-launch-preferences|host-chat-program-acquisition|chat-provider-agents|host-qualified-identity|agent-detection-target-inventory|client|store|App|agent-catalog|runtime-status-owner)-[\w$-]+\.js$/.test(new URL(url).pathname)
-      ).map((url) => import(url).catch(() => null)))
-      const loadedModules = modules.filter(Boolean)
-      const chunks = loadedModules.map((module) => Object.values(module))
-      const exports = chunks.flat()
-      const store = pickUnique(exports, (value) =>
+      const importBy = async (pattern) => {
+        const mods = await Promise.all(urls.filter((url) => pattern.test(new URL(url).pathname)).map((url) => import(url).catch(() => null)))
+        return mods.filter(Boolean)
+      }
+      const exportsOf = (mods) => mods.flatMap((mod) => Object.values(mod))
+      const [storeMods, launchMods, repoMods, detectMods, prefMods, availMods, providerMods, statusMods, catalogMods] = await Promise.all([
+        importBy(/\/store-(?!patch-)[\w$-]+\.js$/),
+        importBy(/\/launch-agent-in-new-tab-[\w$-]+\.js$/),
+        importBy(/\/repo-removal-[\w$-]+\.js$/),
+        importBy(/\/agent-detection-target-inventory-[\w$-]+\.js$/),
+        importBy(/\/use-host-agent-launch-preferences-[\w$-]+\.js$/),
+        importBy(/\/host-chat-program-acquisition-[\w$-]+\.js$/),
+        importBy(/\/chat-provider-agents-[\w$-]+\.js$/),
+        importBy(/\/runtime-status-owner-[\w$-]+\.js$/),
+        importBy(/\/agent-catalog-[\w$-]+\.js$/),
+      ])
+      const storeExports = exportsOf(storeMods)
+      const launchExports = exportsOf(launchMods)
+      const repoExports = exportsOf(repoMods)
+      const detectExports = exportsOf(detectMods)
+      const prefExports = exportsOf(prefMods)
+      const availabilityExports = exportsOf(availMods)
+      const providerExports = exportsOf(providerMods)
+      const statusExports = exportsOf(statusMods)
+      const catalogExports = exportsOf(catalogMods)
+
+      const store = pickUnique(storeExports, (value) =>
         typeof value?.subscribe === 'function' && typeof value?.getState === 'function' &&
         'activeWorktreeId' in value.getState() && 'unifiedTabsByWorktree' in value.getState())
-      // TabBarNewTabMenuContent → use-tab-agent-menu-launch → launchAgentInNewTabWithOutcome.
-      // Inspect direct named exports on loaded module namespaces before nested lazy module objects.
-      const namedLaunchers = [
-        ...loadedModules.filter((mod) => Object.hasOwn(mod, 'launchAgentInNewTabWithOutcome')).map((mod) => mod.launchAgentInNewTabWithOutcome),
-        ...exports.filter((value) => value && Object.hasOwn(value, 'launchAgentInNewTabWithOutcome')).map((value) => value.launchAgentInNewTabWithOutcome),
-      ]
-      const launch = pickUnique(namedLaunchers, (value) => typeof value === 'function')
-      const rpc = fnWith(exports, /agentSession\.rewind/, /timeoutMs/)
-      const focus = fnWith(exports, /\.cancel\(\)/, /\.reclaim\(/, /pointerdown/, /return\s*\{\s*request\s*:/)
-      const terminalFocus = fnWith(exports, /requestAnimationFrame\(/, /data-terminal-chat-view/, /\.xterm-helper-textarea/, /shouldFocus/)
-      const detected = fnWith(exports, /return\s+[\w$]+\s*\?\s*[\w$]+\(\s*[\w$]+\s*,\s*[\w$]+\s*\)\s*:\s*null\s*\}/,
-        /^function [\w$]+\([\w$]+,\s*[\w$]+\)\s*\{\s*let [\w$]+\s*=\s*[\w$]+\([\w$]+,\s*[\w$]+\)\s*;/)
-      const detect = fnWith(exports, /Promise\.resolve\(\[\]\)/,
-        /^function [\w$]+\([\w$]+,\s*[\w$]+\)\s*\{\s*let [\w$]+\s*=\s*[\w$]+\([\w$]+,\s*[\w$]+\)\s*;\s*return [\w$]+\s*\?/)
-      const workspaceKind = fnWith(exports, /global-floating-terminal/, /git-worktree/, /[\x60'"]floating[\x60'"]/,
-        /return\s+[\w$]+\s*===\s*[\x60'"]global-floating-terminal/)
-      const preferences = fnWith(exports, /kind\s*:\s*[\w$]+\([\w$]+\)\s*,\s*worktreeId\s*:/,
-        /^function [\w$]+\([\w$]+,\s*[\w$]+\)\s*\{\s*return [\w$]+\([\w$]+,\s*\{/)
-      const available = fnWith(exports, /executionHostId\s*\:\s*[\w$]+\s*\}\s*=|\{\s*executionHostId\s*\}\s*=/,
-        /\.filter\(/, /return\s*\[\.\.\.new Set\(\[\.\.\./)
-      const programStatus = fnWith(exports, /\bprogram\s*:/, /\bchatEligibility\s*:/, /\bcatalogReady\s*:/)
-      const availabilityExports = chunks.find((chunk) => programStatus && chunk.includes(programStatus)) ?? []
-      const availabilityTarget = fnWith(availabilityExports, /\{\s*owner\s*:\s*[\w$]+\s*,\s*\.\.\./,
-        /\.worktreeId\b/, /\.startsWith\([\x60'"]ssh:[\x60'"]\)/)
+      // launch-agent-in-new-tab-*.js in modulepreload exports launchAgentInNewTabWithOutcome under a minified name.
+      const launch = fnWith(launchExports, (v) => v.length === 1, /\.agent\b/, /\btry\s*\{/, /\bcatch\b/)
+      const rpc = fnWith(repoExports, (v) => v.length === 3, /agentSession\.rewind/, /timeoutMs/)
+      const focus = fnWith(storeExports, /\.cancel\(\)/, /\.reclaim\(/, /pointerdown/, /\brequest\s*:/)
+      const terminalFocus = fnWith(storeExports, /requestAnimationFrame\(/, /data-terminal-chat-view/, /\.xterm-helper-textarea/, /shouldFocus/)
+      const detectedInventory = fnWith(detectExports, (v) => v.length === 2, /\bids\s*:\s*null/, /[`'"]unresolved[`'"]/)
+      const detect = fnWith(detectExports, (v) => v.length === 2, /Promise\.resolve\(\[\]\)/)
+      const preferences = fnWith(prefExports, (v) => v.length === 2, /\bworktreeId\b/, /\bkind\s*:/)
+      const available = fnWith(availabilityExports, /\bexecutionHostId\b/, /\.filter\(/, /\bnew Set\b/)
+      const programStatus = fnWith(availabilityExports, /\bprogram\s*:/, /\bchatEligibility\s*:/, /\bcatalogReady\s*:/)
+      const availabilityTarget = fnWith(availabilityExports, /\bowner\s*:/, /\.worktreeId\b/, /[`'"]ssh:[`'"]/)
       const watchAvailability = fnWith(availabilityExports, /\.executionHostId\b/, /\.runtimeId\b/,
         /\.pairingRevision\b/, /\.holders\b/, /queueMicrotask\(/)
-      const availabilityModel = fnWith(availabilityExports, /===\s*void 0\s*\?/, /\.get\(/, /\?\.model\s*\?\?/)
-      const hostAgents = fnWith(exports, /return\s*\[\.\.\.new Set\(\[\.\.\./, /\.map\(/, /\.agent\b/, /\.filter\(/)
-      const hostStatuses = fnWith(exports, /^function [\w$]+\(\)\s*\{\s*return [\w$]+\(\)\.readStatuses\(\)\s*\}/)
-      // When older Orca bundles share a chunk between availability, registered-agent catalog,
-      // and launch-settings listeners, identify the latter two via their exported callers to exclude them.
-      const catalogHookPattern = /^function [\w$]+\(\)\s*\{\s*return [\w$]+\(\s*([\w$]+)\s*,\s*([\w$]+)\s*,\s*\2\s*\)\s*\}/
-      const listenerPattern = /^function [\w$]+\(([\w$]+)\)\s*\{\s*return ([\w$]+)\.add\(\1\),\s*\(\)\s*=>\s*\{\s*\2\.delete\(\1\)\s*;?\s*\}\s*;?\s*\}/
-      const mutationListenerPattern = /\b([\w$]+)\.forEach\([\w$]+\s*=>\s*[\w$]+\([\w$]+\)\)/
-      const catalogHook = fnWith(availabilityExports, catalogHookPattern)
-      const mutatePreferences = fnWith(availabilityExports, /settings\.mutateAgentLaunch/, mutationListenerPattern)
-      const catalogListener = catalogHook && fnSource(catalogHook).match(catalogHookPattern)?.[1]
-      const preferenceListeners = mutatePreferences && fnSource(mutatePreferences).match(mutationListenerPattern)?.[1]
-      const onAvailabilityChange = pickUnique(availabilityExports, (value) =>
-        typeof value === 'function' && value.name !== catalogListener &&
-        listenerPattern.test(fnSource(value)) && fnSource(value).match(listenerPattern)?.[2] !== preferenceListeners)
+      const availabilityModel = fnWith(availabilityExports, /\.get\(/, /\?\.model\b/)
+      const onAvailabilityChange = fnWith(availabilityExports, (v) => v.length === 1, /\.add\(/, /\.delete\(/)
       const nativeAvailability = programStatus && availabilityTarget && watchAvailability && onAvailabilityChange
         ? { programStatus, availabilityTarget, watchAvailability, availabilityModel, onAvailabilityChange }
         : null
-      const agentLabel = fnWith(exports,
-        /^function [\w$]+\((\w+)\)\s*\{\s*return [\w$]+\(\)\.find\((\w+)\s*=>\s*\2\.id\s*===\s*\1\)\?\.label\s*\?\?\s*[\w$]+\(\1\)\s*\}/)
-      const rowHost = fnWith(exports,
-        /^function [\w$]+\(([\w$]+)\)\s*\{\s*let ([\w$]+)\s*=\s*\1\.indexOf\([\w$]+\)\s*;\s*if\(!\(\2<=0\)\)return [\w$]+\(\1\.slice\(0,\2\)\)\?\.id\s*\}/)
+      const hostAgents = fnWith(providerExports, (v) => v.length === 2, /\bnew Set\b/, /\.map\(/, /\.agent\b/, (v, s) => !/managedRuntime/.test(s))
+      const hostStatuses = fnWith(statusExports, (v) => v.length === 0, /\.readStatuses\(\)/)
+      const agentLabel = fnWith(catalogExports, (v) => v.length === 1, /\.find\(/, /\?\.label\b/)
       const resolved = {
-        store, launch, rpc, focus, terminalFocus, detected, detect, workspaceKind, preferences, available,
-        nativeAvailability, hostAgents, hostStatuses, agentLabel, rowHost,
+        store, launch, rpc, focus, terminalFocus, detectedInventory, detect, preferences, available,
+        nativeAvailability, hostAgents, hostStatuses, agentLabel,
       }
       const requiredKeys = Object.keys(resolved)
       diagnostics.missing = requiredKeys.filter((k) => !resolved[k])
@@ -2682,7 +2706,7 @@
     const rowInfo = (row, current) => {
       const wid = row.dataset.worktreeId
       const identity = row.dataset.worktreeHostIdentity
-      const rowHost = (identity && orca?.rowHost?.(identity)) || undefined
+      const rowHost = (identity && parseRowHost(identity)) || undefined
       const tree = findTree(current, wid, rowHost) ??
         fiberPropsOf(row.querySelector(surfaceSelector), (props) => props.worktree?.id === wid)?.worktree
       const host = rowHost || treeHost(tree)
@@ -2741,11 +2765,11 @@
         : current
     const choices = (target, current = state()) => {
       const empty = { agents: [], initial: null, immediate: null, detected: null }
-      if (!target || !current || !orca.detected || !orca.workspaceKind || !orca.preferences) return empty
+      if (!target || !current || !orca.detectedInventory || !orca.preferences) return empty
       const context = workspaceState(current, target)
-      const detected = orca.detected(context, target.wid)
+      const detected = orca.detectedInventory(context, target.wid)?.ids ?? null
       const found = Array.isArray(detected) ? detected : []
-      const workspace = { kind: orca.workspaceKind(target.wid), worktreeId: target.wid }
+      const workspace = { kind: workspaceKindOf(target.wid), worktreeId: target.wid }
       const prefs = orca.preferences(context, target.wid)
       const disabled = new Set(prefs?.disabledTuiAgents ?? current.settings?.disabledTuiAgents)
       const availability = orca.nativeAvailability
@@ -3390,7 +3414,7 @@
         const target = livePair ? worktree({ ...livePair, row: livePair.wtRow }, current)
           : row ? worktree(rowInfo(row, current), current) : destination(worktreeRows(document, current), current)
         if (!target) return
-        if (!orca?.launch || !orca.focus || !orca.detected || !orca.preferences || !orca.workspaceKind) {
+        if (!orca?.launch || !orca.focus || !orca.detectedInventory || !orca.preferences) {
           error()
           return
         }
