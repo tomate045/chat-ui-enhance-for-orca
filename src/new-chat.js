@@ -1,5 +1,5 @@
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 16
+  const NEW_CHAT_REV = 18
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -61,7 +61,7 @@
     const loadOrca = async () => {
       const urls = [...new Set([...document.querySelectorAll('link[rel="modulepreload"]')].map((link) => link.href))]
       const modules = await Promise.all(urls.filter((url) =>
-        /\/(?:worktree-activation|structured-agent-session-launch|launch-agent-in-new-tab|repo-removal|agent-launch-settings-transport|use-host-agent-launch-preferences|host-chat-program-acquisition|agent-detection-target-inventory|client|store|App|agent-catalog|runtime-status-owner)-[\w$-]+\.js$/.test(new URL(url).pathname)
+        /\/(?:worktree-activation|structured-agent-session-launch|launch-agent-in-new-tab|repo-removal|agent-launch-settings-transport|use-host-agent-launch-preferences|host-chat-program-acquisition|chat-provider-agents|host-qualified-identity|agent-detection-target-inventory|client|store|App|agent-catalog|runtime-status-owner)-[\w$-]+\.js$/.test(new URL(url).pathname)
       ).map((url) => import(url).catch(() => null)))
       const loadedModules = modules.filter(Boolean)
       const chunks = loadedModules.map((module) => Object.values(module))
@@ -76,7 +76,6 @@
         ...exports.filter((value) => value && Object.hasOwn(value, 'launchAgentInNewTabWithOutcome')).map((value) => value.launchAgentInNewTabWithOutcome),
       ]
       const launch = pickUnique(namedLaunchers, (value) => typeof value === 'function')
-        ?? fnWith(exports, /=>\s*[\w$]+\(\s*[\w$]+\.agent\s*\)/, /try\s*\{\s*return [\w$]+\(/, /catch\s*\{\s*return [\w$]+\(/)
       const rpc = fnWith(exports, /agentSession\.rewind/, /timeoutMs/)
       const focus = fnWith(exports, /\.cancel\(\)/, /\.reclaim\(/, /pointerdown/, /return\s*\{\s*request\s*:/)
       const terminalFocus = fnWith(exports, /requestAnimationFrame\(/, /data-terminal-chat-view/, /\.xterm-helper-textarea/, /shouldFocus/)
@@ -97,10 +96,10 @@
       const watchAvailability = fnWith(availabilityExports, /\.executionHostId\b/, /\.runtimeId\b/,
         /\.pairingRevision\b/, /\.holders\b/, /queueMicrotask\(/)
       const availabilityModel = fnWith(availabilityExports, /===\s*void 0\s*\?/, /\.get\(/, /\?\.model\s*\?\?/)
-      const hostAgents = fnWith(availabilityExports, /return\s*\[\.\.\.new Set\(\[\.\.\./, /\.map\(/, /\.agent\b/, /\.filter\(/)
+      const hostAgents = fnWith(exports, /return\s*\[\.\.\.new Set\(\[\.\.\./, /\.map\(/, /\.agent\b/, /\.filter\(/)
       const hostStatuses = fnWith(exports, /^function [\w$]+\(\)\s*\{\s*return [\w$]+\(\)\.readStatuses\(\)\s*\}/)
-      // Orca's availability, registered-agent catalog, and launch-settings listeners
-      // have the same Set API. Identify the latter two through their exported callers.
+      // When older Orca bundles share a chunk between availability, registered-agent catalog,
+      // and launch-settings listeners, identify the latter two via their exported callers to exclude them.
       const catalogHookPattern = /^function [\w$]+\(\)\s*\{\s*return [\w$]+\(\s*([\w$]+)\s*,\s*([\w$]+)\s*,\s*\2\s*\)\s*\}/
       const listenerPattern = /^function [\w$]+\(([\w$]+)\)\s*\{\s*return ([\w$]+)\.add\(\1\),\s*\(\)\s*=>\s*\{\s*\2\.delete\(\1\)\s*;?\s*\}\s*;?\s*\}/
       const mutationListenerPattern = /\b([\w$]+)\.forEach\([\w$]+\s*=>\s*[\w$]+\([\w$]+\)\)/
@@ -118,11 +117,26 @@
         /^function [\w$]+\((\w+)\)\s*\{\s*return [\w$]+\(\)\.find\((\w+)\s*=>\s*\2\.id\s*===\s*\1\)\?\.label\s*\?\?\s*[\w$]+\(\1\)\s*\}/)
       const rowHost = fnWith(exports,
         /^function [\w$]+\(([\w$]+)\)\s*\{\s*let ([\w$]+)\s*=\s*\1\.indexOf\([\w$]+\)\s*;\s*if\(!\(\2<=0\)\)return [\w$]+\(\1\.slice\(0,\2\)\)\?\.id\s*\}/)
-      return {
+      const resolved = {
         store, launch, rpc, focus, terminalFocus, detected, detect, workspaceKind, preferences, available,
         nativeAvailability, hostAgents, hostStatuses, agentLabel, rowHost,
       }
+      const requiredKeys = Object.keys(resolved)
+      diagnostics.missing = requiredKeys.filter((k) => !resolved[k])
+      diagnostics.ready = diagnostics.missing.length === 0
+      if (urls.length > 0 && diagnostics.missing.length > 0) {
+        console.warn('[Chat UI Enhance] new-chat loadOrca missing:', diagnostics.missing.join(', '))
+        notify({
+          key: 'cue-missing-new-chat',
+          title: t('Chat UI Enhance: 一部の内部フックが未接続です', 'Chat UI Enhance: Some Orca hooks are missing'),
+          body: `new-chat: ${diagnostics.missing.join(', ')}`,
+          autoCloseMs: 8000,
+        })
+      }
+      return resolved
     }
+
+    const diagnostics = { ready: false, missing: [] }
 
     let stopped = false
     let lifetime = null, adapterPromise, orca, unsubscribeStore, observer
@@ -1168,7 +1182,7 @@
       sync()
     }
     const unsubscribePref = onPrefChange(applyPref)
-    window.__cueNewChat = { rev: NEW_CHAT_REV, stop: () => {
+    window.__cueNewChat = { rev: NEW_CHAT_REV, diagnostics, stop: () => {
       stopped = true
       unsubscribePref()
       teardown()

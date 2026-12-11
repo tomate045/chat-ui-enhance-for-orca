@@ -10,7 +10,7 @@
   //      b) Orca の一覧が行だけの形 → その一覧の中
   //      c) Orca の一覧が無い（開いている会話が 0 件）→ 自前の一覧。開閉は直前の Orca の一覧の状態を引き継ぐ
   //    並びは最後に使った順。開いている会話（Orca の行）も同じ順に並べ替える（CSS の order）
-  const HIST_REV = 48
+  const HIST_REV = 49
   if (window.__cueHist?.rev !== HIST_REV) { whenReady(() => {
     const previousHistory = window.__cueHist
     previousHistory?.stop?.()
@@ -81,32 +81,17 @@
       v.length === 2 && /kind\s*:\s*[`'"]history[`'"]\s*,\s*structuredSession\s*:/.test(s)
     const isCapabilityCheck = (v, s) => v.length >= 2 && /\{\s*supported\s*:/.test(s) && /return\s+[A-Za-z_$][\w$]*\[0\]\s*\}/.test(s)
     const isSessionRpc = (v, s) => v.length === 3 && /agentSession\.rewind/.test(s) && /timeoutMs/.test(s)
-    const isCurrentRevision = (v, s) => v.length === 1 && (
-      (s.length < 80 && /return\s+[A-Za-z_$][\w$]*\.get\([^)]+\)\?\.revision\s*\}/.test(s))
-      || (/return\s+[\w$]+\.get\([^)]+\)\?\.revision\s*\?\?/.test(s) && /kind\s*:\s*[`'"]environment[`'"]\s*,\s*environmentId\s*:/.test(s))
-    )
+    const isCurrentRevision = (v, s) => v.length === 1
+      && /return\s+[\w$]+\.get\([^)]+\)\?\.revision\s*\?\?/.test(s)
+      && /kind\s*:\s*[`'"]environment[`'"]\s*,\s*environmentId\s*:/.test(s)
     const resolveSessionAdapter = (targetMods, rpcMods, repoMods) => ({
-      resolveTarget: pickUnique(targetMods, (v, s) => v.length === 1 && /kind\s*===\s*[`'"]runtime[`'"]\s*\?\s*\{\s*kind\s*:\s*[`'"]environment[`'"]/.test(s)),
+      // 解決できないホストで null を返す版だけを選ぶ。local に落とす別の export も存在する。
+      resolveTarget: pickUnique(targetMods, (v, s) => v.length === 1
+        && /return\s+([\w$]+)\s*\?\s*\1\.kind\s*===\s*[`'"]runtime[`'"]\s*\?\s*\{\s*kind\s*:\s*[`'"]environment[`'"]\s*,\s*environmentId\s*:\s*\1\.environmentId\s*\}\s*:\s*\{\s*kind\s*:\s*[`'"]local[`'"]\s*\}\s*:\s*null\b/.test(s)),
       currentRevision: pickUnique(rpcMods, isCurrentRevision),
       matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /new Set/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
       hasCapability: pickUnique(rpcMods, isCapabilityCheck),
-      callRpc: pickUnique(repoMods, isSessionRpc)
-        || pickUnique(rpcMods, (v, s) => v.length === 3 && /\)\.result\b/.test(s) && s.length < 120),
-    })
-    // client チャンクに統合された、Orca の会話削除と同じホスト解決・リビジョン・RPC。
-    const resolveIntegratedSessionAdapter = (modules) => ({
-      // 解決できないホストで null を返す版だけを選ぶ。local に落とす別の export も存在する。
-      resolveTarget: pickUnique(modules, (v, s) => v.length === 1
-        && /return\s+([\w$]+)\s*\?\s*\1\.kind\s*===\s*[`'"]runtime[`'"]\s*\?\s*\{\s*kind\s*:\s*[`'"]environment[`'"]\s*,\s*environmentId\s*:\s*\1\.environmentId\s*\}\s*:\s*\{\s*kind\s*:\s*[`'"]local[`'"]\s*\}\s*:\s*null\b/.test(s)),
-      currentRevision: pickUnique(modules, (v, s) => v.length === 1
-        && /return\s+[\w$]+\.get\([^)]+\)\?\.revision\s*\?\?/.test(s)
-        && /kind\s*:\s*[`'"]environment[`'"]\s*,\s*environmentId\s*:/.test(s)),
-      matchRevision: pickUnique(modules, (v, s) => v.length === 2
-        && /new Set\b/.test(s)
-        && /(?:for|while)\s*\(\s*;?\s*[\w$]+\?\.has\(([\w$]+)\)\s*&&\s*![\w$]+\.has\(\1\)/.test(s)
-        && /\.add\(/.test(s) && /\.get\([^)]+\)\s*\?\?/.test(s)),
-      hasCapability: pickUnique(modules, isCapabilityCheck),
-      callRpc: pickUnique(modules, isSessionRpc),
+      callRpc: pickUnique(repoMods, isSessionRpc),
     })
     const buildSessionOps = (adapter) => {
       if (!adapter || ['resolveTarget', 'currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].some((k) => typeof adapter[k] !== 'function')) {
@@ -166,6 +151,12 @@
       diagnostics.missing = ['store', 'open', 'resolveTarget', 'currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].filter((k) => !diagnostics[k])
       if (warnOnMissing && diagnostics.missing.length > 0) {
         console.warn('[Chat UI Enhance] loadOrca missing:', diagnostics.missing.join(', '))
+        notify({
+          key: 'cue-missing-left-column',
+          title: t('Chat UI Enhance: 一部の内部フックが未接続です', 'Chat UI Enhance: Some Orca hooks are missing'),
+          body: `left-column: ${diagnostics.missing.join(', ')}`,
+          autoCloseMs: 8000,
+        })
       }
     }
     const loadOrca = async () => {
@@ -181,23 +172,16 @@
       }
       const hrefs = [...document.querySelectorAll('link[rel="modulepreload"]')].map((l) => l.href)
       const load = (pattern) => importAll(hrefs.filter((href) => pattern.test(href)))
-      const [storeMods, openMods, targetMods, rpcMods, repoMods, clientMods, appMods] = await Promise.all([
+      const [storeMods, openMods, targetMods, rpcMods, repoMods] = await Promise.all([
         load(/\/store-[^/]+\.js$/),
         load(/\/open-existing-structured-session-[^/]+\.js$/),
         load(/\/runtime-client-target-[^/]+\.js$/),
         load(/\/runtime-(?:rpc-call-(?!queue-)|capability-proof-)[^/]+\.js$/),
         load(/\/repo-removal-[^/]+\.js$/),
-        load(/\/client-[^/]+\.js$/),
-        load(/\/App-[^/]+\.js$/),
       ])
-      orca.store = pickStore(storeMods) || pickStore(clientMods) || pickStore(appMods)
-      // App では Automations と同じ、present(status, detail) を呼ぶ互換関数を使う。
+      orca.store = pickStore(storeMods)
       orca.open = pickUnique(openMods, isHistoryOpener)
-        || pickUnique(appMods, (v, s) => isHistoryOpener(v, s) && /\.present\(/.test(s))
       adapter = resolveSessionAdapter(targetMods, rpcMods, repoMods)
-      if (clientMods.length && Object.values(adapter).some((fn) => !fn)) {
-        adapter = resolveIntegratedSessionAdapter(clientMods)
-      }
       Object.assign(orca, buildSessionOps(adapter))
       updateDiagnostics(adapter, hrefs.length > 0)
     }
