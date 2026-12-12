@@ -86,7 +86,7 @@
       v.length === 1 && /\.revision\b/.test(s) && /kind\s*:\s*[`'"]environment[`'"]/.test(s) && /\benvironmentId\s*:/.test(s)
     const resolveSessionAdapter = (rpcMods, repoMods) => ({
       currentRevision: pickUnique(rpcMods, isCurrentRevision),
-      matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
+      matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /for\s*\(\s*;[^;]*\.has\([^;]*&&\s*![\w$]+\.has\(/.test(s) && /\.add\(/.test(s) && /\.get\(/.test(s)) || pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
       hasCapability: pickUnique(rpcMods, isCapabilityCheck),
       callRpc: pickUnique(repoMods, isSessionRpc),
     })
@@ -168,11 +168,15 @@
       }
       const hrefs = [...document.querySelectorAll('link[rel="modulepreload"]')].map((l) => l.href)
       const load = (pattern) => importAll(hrefs.filter((href) => pattern.test(href)))
+      const loadOr = async (primary, fallback) => {
+        const mods = await load(primary)
+        return mods.length ? mods : load(fallback)
+      }
       const [storeMods, openMods, rpcMods, repoMods] = await Promise.all([
-        load(/\/store-(?!patch-)[^/]+\.js$/),
-        load(/\/open-existing-structured-session-[^/]+\.js$/),
-        load(/\/runtime-rpc-call-(?!queue-)[^/]+\.js$/),
-        load(/\/repo-removal-[^/]+\.js$/),
+        loadOr(/\/store-(?!patch-)[^/]+\.js$/, /\/client-[^/]+\.js$/),
+        loadOr(/\/open-existing-structured-session-[^/]+\.js$/, /\/App-[^/]+\.js$/),
+        loadOr(/\/runtime-rpc-call-(?!queue-)[^/]+\.js$/, /\/client-[^/]+\.js$/),
+        loadOr(/\/repo-removal-[^/]+\.js$/, /\/client-[^/]+\.js$/),
       ])
       orca.store = pickStore(storeMods)
       orca.open = pickUnique(openMods, isHistoryOpener)

@@ -65,14 +65,18 @@
         return mods.filter(Boolean)
       }
       const exportsOf = (mods) => mods.flatMap((mod) => Object.values(mod))
+      const importOr = async (primary, fallback) => {
+        const mods = await importBy(primary)
+        return mods.length ? mods : importBy(fallback)
+      }
       const [storeMods, launchMods, repoMods, detectMods, prefMods, availMods, providerMods, statusMods, catalogMods] = await Promise.all([
-        importBy(/\/store-(?!patch-)[\w$-]+\.js$/),
-        importBy(/\/launch-agent-in-new-tab-[\w$-]+\.js$/),
-        importBy(/\/repo-removal-[\w$-]+\.js$/),
-        importBy(/\/agent-detection-target-inventory-[\w$-]+\.js$/),
-        importBy(/\/use-host-agent-launch-preferences-[\w$-]+\.js$/),
-        importBy(/\/host-chat-program-acquisition-[\w$-]+\.js$/),
-        importBy(/\/chat-provider-agents-[\w$-]+\.js$/),
+        importOr(/\/store-(?!patch-)[\w$-]+\.js$/, /\/client-[\w$-]+\.js$/),
+        importOr(/\/launch-agent-in-new-tab-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
+        importOr(/\/repo-removal-[\w$-]+\.js$/, /\/client-[\w$-]+\.js$/),
+        importOr(/\/agent-detection-target-inventory-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
+        importOr(/\/use-host-agent-launch-preferences-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
+        importOr(/\/host-chat-program-acquisition-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
+        importOr(/\/chat-provider-agents-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
         importBy(/\/runtime-status-owner-[\w$-]+\.js$/),
         importBy(/\/agent-catalog-[\w$-]+\.js$/),
       ])
@@ -94,16 +98,20 @@
       const rpc = fnWith(repoExports, (v) => v.length === 3, /agentSession\.rewind/, /timeoutMs/)
       const focus = fnWith(storeExports, /\.cancel\(\)/, /\.reclaim\(/, /pointerdown/, /\brequest\s*:/)
       const terminalFocus = fnWith(storeExports, /requestAnimationFrame\(/, /data-terminal-chat-view/, /\.xterm-helper-textarea/, /shouldFocus/)
+      const detectedIdsFallback = fnWith(detectExports, (v) => v.length === 2, /return\s+[\w$]+\?[\w$]+\([\w$]+,[\w$]+\):null/)
       const detectedInventory = fnWith(detectExports, (v) => v.length === 2, /\bids\s*:\s*null/, /[`'"]unresolved[`'"]/)
-      const detect = fnWith(detectExports, (v) => v.length === 2, /Promise\.resolve\(\[\]\)/)
-      const preferences = fnWith(prefExports, (v) => v.length === 2, /\bworktreeId\b/, /\bkind\s*:/)
+        || (detectedIdsFallback ? (context, wid) => ({ ids: detectedIdsFallback(context, wid) ?? null }) : null)
+      const detect = fnWith(detectExports, (v) => v.length === 2, /Promise\.resolve\(\[\]\)/, (v, s) => !/listSessions/.test(s))
+      const preferences = fnWith(prefExports, (v) => v.length === 2, /\bworktreeId\b/, /\bkind\s*:/, (v, s) => !/JSON\.stringify/.test(s))
       const available = fnWith(availabilityExports, /\bexecutionHostId\b/, /\.filter\(/, /\bnew Set\b/)
       const programStatus = fnWith(availabilityExports, /\bprogram\s*:/, /\bchatEligibility\s*:/, /\bcatalogReady\s*:/)
       const availabilityTarget = fnWith(availabilityExports, /\bowner\s*:/, /\.worktreeId\b/, /[`'"]ssh:[`'"]/)
       const watchAvailability = fnWith(availabilityExports, /\.executionHostId\b/, /\.runtimeId\b/,
         /\.pairingRevision\b/, /\.holders\b/, /queueMicrotask\(/)
       const availabilityModel = fnWith(availabilityExports, /\.get\(/, /\?\.model\b/)
+      const availListeners = [...new Set(availabilityExports)].filter((v) => typeof v === 'function' && v.length === 1 && /\.add\(/.test(fnSource(v)) && /\.delete\(/.test(fnSource(v)))
       const onAvailabilityChange = fnWith(availabilityExports, (v) => v.length === 1, /\.add\(/, /\.delete\(/)
+        || (availListeners.length ? (cb) => { const unsubs = availListeners.map((fn) => fn(cb)); return () => { for (const u of unsubs) if (typeof u === 'function') u() } } : null)
       const nativeAvailability = programStatus && availabilityTarget && watchAvailability && onAvailabilityChange
         ? { programStatus, availabilityTarget, watchAvailability, availabilityModel, onAvailabilityChange }
         : null

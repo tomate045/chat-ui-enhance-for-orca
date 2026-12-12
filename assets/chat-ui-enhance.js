@@ -11,7 +11,7 @@
 //   8. Chat Prompt Suggest 連携（ゴーストテキスト提案・Tab 確定・設定画面の動的モデル選択）
 (() => {
   const __cueRun = () => {
-  const VERSION = '2026-12-08.13'
+  const VERSION = '2026-12-12.3'
 
   // 画面の body ができてから動かす（このファイルは <head> の中で読み込まれるため、最初は body がない）
   const whenReady = (fn) => (document.body ? fn() : document.addEventListener('DOMContentLoaded', fn, { once: true }))
@@ -362,16 +362,16 @@
   // 3. 自分のメッセージを書き換えてやり直す（Claude・Codex のみ。Orca の巻き戻しに対応したエージェントだけ）
   //    鉛筆を押すと元の文が入力欄に入るだけで、会話はまだ消さない。送信した時点で巻き戻しを確定し、書き換えた文を送る
   //    Orca の「ここに巻き戻す」ボタンは CSS で隠し、裏で使う
-  const EDIT_REV = 20
+  const EDIT_REV = 21
   if (window.__cueEdit?.rev !== EDIT_REV) { whenReady(() => {
     window.__cueEdit?.stop?.()
-    const REWIND = 'button:has(> svg.lucide-undo-2), button:has(> svg.lucide-undo2)'
+    const REWIND = 'button:has(> svg.lucide-history), button:has(> svg.lucide-undo-2), button:has(> svg.lucide-undo2)'
     const ITEM = '[data-native-chat-rewind-item]'
     const EDITOR = '[data-native-chat-prompt-editor]'
     const ROOT = '[data-native-chat-root]'
     const COMPOSER = '[data-native-chat-composer-scope]'
     const CHAT = `${ROOT}, ${ITEM}, ${COMPOSER}`
-    const EDIT_PARTS = `${CHAT}, ${EDITOR}, svg.lucide-undo-2, svg.lucide-undo2`
+    const EDIT_PARTS = `${CHAT}, ${EDITOR}, svg.lucide-history, svg.lucide-undo-2, svg.lucide-undo2`
     const PENCIL = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-pencil size-3.5" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>'
     const LABEL = () => t('書き換えてやり直す', 'Edit and resend')
     const editTarget = (item) => {
@@ -446,8 +446,12 @@
         const ok = await waitFor(() => {
           if (editStopped || edit !== e || !samePane() || !item.isConnected) return 'abort'
           return [...document.querySelectorAll(confirmSelector)]
-            .find((b) => !existing.has(b) && /^(?:巻き戻す|Rewind)$/.test(b.textContent.trim()) && b.offsetParent !== null)
-        }, 5000)
+            .find((b) => !existing.has(b)
+              && /^(?:巻き戻す|Rewind)$/.test(b.textContent.trim())
+              && b.offsetParent !== null
+              && !b.disabled
+              && b.getAttribute('aria-disabled') !== 'true')
+        }, 15000)
         if (editStopped || edit !== e) return
         if (!samePane() || !item.isConnected) { endEdit(false); recover(); return }
         if (!ok || ok === 'abort') { notify({ title: t('巻き戻しを確認できませんでした', 'Could not confirm rewind') }); return }
@@ -548,6 +552,7 @@
     }
     const affectsEdit = (records) => records.some((record) => {
       const { target, type, attributeName } = record
+      if (!target || target.nodeType !== 1) return false
       if (type === 'attributes') {
         if (attributeName === 'disabled' || attributeName === 'aria-disabled') {
           return target.matches(REWIND) && target.closest(ITEM)
@@ -566,7 +571,7 @@
       if (frame !== null || !pref('enableEditRewrite') || !affectsEdit(records)) return
       frame = requestAnimationFrame(() => { frame = null; decorate() })
     })
-    mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true,
+    mo.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['disabled', 'aria-disabled', 'data-native-chat-composer-scope', 'data-native-chat-message-id', 'hidden', 'inert'] })
     decorate()
     const unsubEditPref = onPrefChange(() => {
@@ -673,7 +678,7 @@
       v.length === 1 && /\.revision\b/.test(s) && /kind\s*:\s*[`'"]environment[`'"]/.test(s) && /\benvironmentId\s*:/.test(s)
     const resolveSessionAdapter = (rpcMods, repoMods) => ({
       currentRevision: pickUnique(rpcMods, isCurrentRevision),
-      matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
+      matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /for\s*\(\s*;[^;]*\.has\([^;]*&&\s*![\w$]+\.has\(/.test(s) && /\.add\(/.test(s) && /\.get\(/.test(s)) || pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
       hasCapability: pickUnique(rpcMods, isCapabilityCheck),
       callRpc: pickUnique(repoMods, isSessionRpc),
     })
@@ -755,11 +760,15 @@
       }
       const hrefs = [...document.querySelectorAll('link[rel="modulepreload"]')].map((l) => l.href)
       const load = (pattern) => importAll(hrefs.filter((href) => pattern.test(href)))
+      const loadOr = async (primary, fallback) => {
+        const mods = await load(primary)
+        return mods.length ? mods : load(fallback)
+      }
       const [storeMods, openMods, rpcMods, repoMods] = await Promise.all([
-        load(/\/store-(?!patch-)[^/]+\.js$/),
-        load(/\/open-existing-structured-session-[^/]+\.js$/),
-        load(/\/runtime-rpc-call-(?!queue-)[^/]+\.js$/),
-        load(/\/repo-removal-[^/]+\.js$/),
+        loadOr(/\/store-(?!patch-)[^/]+\.js$/, /\/client-[^/]+\.js$/),
+        loadOr(/\/open-existing-structured-session-[^/]+\.js$/, /\/App-[^/]+\.js$/),
+        loadOr(/\/runtime-rpc-call-(?!queue-)[^/]+\.js$/, /\/client-[^/]+\.js$/),
+        loadOr(/\/repo-removal-[^/]+\.js$/, /\/client-[^/]+\.js$/),
       ])
       orca.store = pickStore(storeMods)
       orca.open = pickUnique(openMods, isHistoryOpener)
@@ -2607,14 +2616,18 @@
         return mods.filter(Boolean)
       }
       const exportsOf = (mods) => mods.flatMap((mod) => Object.values(mod))
+      const importOr = async (primary, fallback) => {
+        const mods = await importBy(primary)
+        return mods.length ? mods : importBy(fallback)
+      }
       const [storeMods, launchMods, repoMods, detectMods, prefMods, availMods, providerMods, statusMods, catalogMods] = await Promise.all([
-        importBy(/\/store-(?!patch-)[\w$-]+\.js$/),
-        importBy(/\/launch-agent-in-new-tab-[\w$-]+\.js$/),
-        importBy(/\/repo-removal-[\w$-]+\.js$/),
-        importBy(/\/agent-detection-target-inventory-[\w$-]+\.js$/),
-        importBy(/\/use-host-agent-launch-preferences-[\w$-]+\.js$/),
-        importBy(/\/host-chat-program-acquisition-[\w$-]+\.js$/),
-        importBy(/\/chat-provider-agents-[\w$-]+\.js$/),
+        importOr(/\/store-(?!patch-)[\w$-]+\.js$/, /\/client-[\w$-]+\.js$/),
+        importOr(/\/launch-agent-in-new-tab-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
+        importOr(/\/repo-removal-[\w$-]+\.js$/, /\/client-[\w$-]+\.js$/),
+        importOr(/\/agent-detection-target-inventory-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
+        importOr(/\/use-host-agent-launch-preferences-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
+        importOr(/\/host-chat-program-acquisition-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
+        importOr(/\/chat-provider-agents-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
         importBy(/\/runtime-status-owner-[\w$-]+\.js$/),
         importBy(/\/agent-catalog-[\w$-]+\.js$/),
       ])
@@ -2636,16 +2649,20 @@
       const rpc = fnWith(repoExports, (v) => v.length === 3, /agentSession\.rewind/, /timeoutMs/)
       const focus = fnWith(storeExports, /\.cancel\(\)/, /\.reclaim\(/, /pointerdown/, /\brequest\s*:/)
       const terminalFocus = fnWith(storeExports, /requestAnimationFrame\(/, /data-terminal-chat-view/, /\.xterm-helper-textarea/, /shouldFocus/)
+      const detectedIdsFallback = fnWith(detectExports, (v) => v.length === 2, /return\s+[\w$]+\?[\w$]+\([\w$]+,[\w$]+\):null/)
       const detectedInventory = fnWith(detectExports, (v) => v.length === 2, /\bids\s*:\s*null/, /[`'"]unresolved[`'"]/)
-      const detect = fnWith(detectExports, (v) => v.length === 2, /Promise\.resolve\(\[\]\)/)
-      const preferences = fnWith(prefExports, (v) => v.length === 2, /\bworktreeId\b/, /\bkind\s*:/)
+        || (detectedIdsFallback ? (context, wid) => ({ ids: detectedIdsFallback(context, wid) ?? null }) : null)
+      const detect = fnWith(detectExports, (v) => v.length === 2, /Promise\.resolve\(\[\]\)/, (v, s) => !/listSessions/.test(s))
+      const preferences = fnWith(prefExports, (v) => v.length === 2, /\bworktreeId\b/, /\bkind\s*:/, (v, s) => !/JSON\.stringify/.test(s))
       const available = fnWith(availabilityExports, /\bexecutionHostId\b/, /\.filter\(/, /\bnew Set\b/)
       const programStatus = fnWith(availabilityExports, /\bprogram\s*:/, /\bchatEligibility\s*:/, /\bcatalogReady\s*:/)
       const availabilityTarget = fnWith(availabilityExports, /\bowner\s*:/, /\.worktreeId\b/, /[`'"]ssh:[`'"]/)
       const watchAvailability = fnWith(availabilityExports, /\.executionHostId\b/, /\.runtimeId\b/,
         /\.pairingRevision\b/, /\.holders\b/, /queueMicrotask\(/)
       const availabilityModel = fnWith(availabilityExports, /\.get\(/, /\?\.model\b/)
+      const availListeners = [...new Set(availabilityExports)].filter((v) => typeof v === 'function' && v.length === 1 && /\.add\(/.test(fnSource(v)) && /\.delete\(/.test(fnSource(v)))
       const onAvailabilityChange = fnWith(availabilityExports, (v) => v.length === 1, /\.add\(/, /\.delete\(/)
+        || (availListeners.length ? (cb) => { const unsubs = availListeners.map((fn) => fn(cb)); return () => { for (const u of unsubs) if (typeof u === 'function') u() } } : null)
       const nativeAvailability = programStatus && availabilityTarget && watchAvailability && onAvailabilityChange
         ? { programStatus, availabilityTarget, watchAvailability, availabilityModel, onAvailabilityChange }
         : null

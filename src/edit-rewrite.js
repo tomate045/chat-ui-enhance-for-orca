@@ -1,16 +1,16 @@
   // 3. 自分のメッセージを書き換えてやり直す（Claude・Codex のみ。Orca の巻き戻しに対応したエージェントだけ）
   //    鉛筆を押すと元の文が入力欄に入るだけで、会話はまだ消さない。送信した時点で巻き戻しを確定し、書き換えた文を送る
   //    Orca の「ここに巻き戻す」ボタンは CSS で隠し、裏で使う
-  const EDIT_REV = 20
+  const EDIT_REV = 21
   if (window.__cueEdit?.rev !== EDIT_REV) { whenReady(() => {
     window.__cueEdit?.stop?.()
-    const REWIND = 'button:has(> svg.lucide-undo-2), button:has(> svg.lucide-undo2)'
+    const REWIND = 'button:has(> svg.lucide-history), button:has(> svg.lucide-undo-2), button:has(> svg.lucide-undo2)'
     const ITEM = '[data-native-chat-rewind-item]'
     const EDITOR = '[data-native-chat-prompt-editor]'
     const ROOT = '[data-native-chat-root]'
     const COMPOSER = '[data-native-chat-composer-scope]'
     const CHAT = `${ROOT}, ${ITEM}, ${COMPOSER}`
-    const EDIT_PARTS = `${CHAT}, ${EDITOR}, svg.lucide-undo-2, svg.lucide-undo2`
+    const EDIT_PARTS = `${CHAT}, ${EDITOR}, svg.lucide-history, svg.lucide-undo-2, svg.lucide-undo2`
     const PENCIL = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-pencil size-3.5" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>'
     const LABEL = () => t('書き換えてやり直す', 'Edit and resend')
     const editTarget = (item) => {
@@ -85,8 +85,12 @@
         const ok = await waitFor(() => {
           if (editStopped || edit !== e || !samePane() || !item.isConnected) return 'abort'
           return [...document.querySelectorAll(confirmSelector)]
-            .find((b) => !existing.has(b) && /^(?:巻き戻す|Rewind)$/.test(b.textContent.trim()) && b.offsetParent !== null)
-        }, 5000)
+            .find((b) => !existing.has(b)
+              && /^(?:巻き戻す|Rewind)$/.test(b.textContent.trim())
+              && b.offsetParent !== null
+              && !b.disabled
+              && b.getAttribute('aria-disabled') !== 'true')
+        }, 15000)
         if (editStopped || edit !== e) return
         if (!samePane() || !item.isConnected) { endEdit(false); recover(); return }
         if (!ok || ok === 'abort') { notify({ title: t('巻き戻しを確認できませんでした', 'Could not confirm rewind') }); return }
@@ -187,6 +191,7 @@
     }
     const affectsEdit = (records) => records.some((record) => {
       const { target, type, attributeName } = record
+      if (!target || target.nodeType !== 1) return false
       if (type === 'attributes') {
         if (attributeName === 'disabled' || attributeName === 'aria-disabled') {
           return target.matches(REWIND) && target.closest(ITEM)
@@ -205,7 +210,7 @@
       if (frame !== null || !pref('enableEditRewrite') || !affectsEdit(records)) return
       frame = requestAnimationFrame(() => { frame = null; decorate() })
     })
-    mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true,
+    mo.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['disabled', 'aria-disabled', 'data-native-chat-composer-scope', 'data-native-chat-message-id', 'hidden', 'inert'] })
     decorate()
     const unsubEditPref = onPrefChange(() => {
