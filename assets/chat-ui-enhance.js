@@ -11,7 +11,7 @@
 //   8. Chat Prompt Suggest 連携（ゴーストテキスト提案・Tab 確定・設定画面の動的モデル選択）
 (() => {
   const __cueRun = (moduleContext) => {
-  const VERSION = '2026-12-13.1'
+  const VERSION = '2026-12-13.6'
 
   // 画面の body ができてから動かす（このファイルは <head> の中で読み込まれるため、最初は body がない）
   const whenReady = (fn) => (document.body ? fn() : document.addEventListener('DOMContentLoaded', fn, { once: true }))
@@ -25,6 +25,22 @@
     }
     return null
   }
+  // Release input immediately. Only transient surfaces remain for the short visual exit.
+  const exitAnimation = el => {
+    if (!el.isConnected || !el.animate) return null
+    const style = getComputedStyle(el)
+    const duration = parseFloat(style.getPropertyValue('--cue-dur-quick'))
+    return duration > 0 ? el.animate([{ opacity: style.opacity }, { opacity: 0 }],
+      { duration, easing: 'ease-out', fill: 'forwards' }) : null
+  }
+  const dismiss = (el, after) => {
+    el.inert = true
+    const remove = () => { el.remove(); after?.() }
+    const animation = exitAnimation(el)
+    if (animation) animation.finished.then(remove, remove)
+    else remove()
+  }
+
   const notify = (options) => window.__cue?.toast?.(options)
 
   const affectsSelector = (records, selector, includeTarget = true) => records.some((record) => {
@@ -232,7 +248,7 @@
       enableNoWorktreeMode: true,
     }
     const PLUGIN_ID = 'chat-ui-enhance'
-    const FALLBACK_KEYS = ['tomathinn.chat-ui-enhance', 'tomate045.chat-ui-enhance', 'personal.chat-ui-enhance', 'local.chat-ui-enhance']
+    const FALLBACK_KEYS = ['tomate045.chat-ui-enhance', 'personal.chat-ui-enhance', 'local.chat-ui-enhance']
     const values = { ...DEFAULTS }
     const listeners = new Set()
     let prefsStopped = false, pendingSync = null
@@ -362,7 +378,7 @@
   // 3. 自分のメッセージを書き換えてやり直す（Claude・Codex のみ。Orca の巻き戻しに対応したエージェントだけ）
   //    鉛筆を押すと元の文が入力欄に入るだけで、会話はまだ消さない。送信した時点で巻き戻しを確定し、書き換えた文を送る
   //    Orca の「ここに巻き戻す」ボタンは CSS で隠し、裏で使う
-  const EDIT_REV = 21
+  const EDIT_REV = 22
   if (window.__cueEdit?.rev !== EDIT_REV) { whenReady(() => {
     window.__cueEdit?.stop?.()
     const REWIND = 'button:has(> svg.lucide-history), button:has(> svg.lucide-undo-2), button:has(> svg.lucide-undo2)'
@@ -403,7 +419,7 @@
       const e = edit; edit = null
       e.bar.remove()
       document.querySelectorAll('.cue-editing').forEach((el) => el.classList.remove('cue-editing'))
-      if (restore && e.ed.isConnected && e.scope.dataset.nativeChatComposerScope === e.key) e.ed.editor.commands.setContent(e.draft, true)
+      if (restore && e.ed.isConnected && e.scope.contains(e.ed) && e.root.contains(e.scope) && e.scope.dataset.nativeChatComposerScope === e.key) e.ed.editor.commands.setContent(e.draft, true)
     }
     const startEdit = (item) => {
       const target = editTarget(item)
@@ -425,6 +441,13 @@
     // 送信の確定：巻き戻し → Orca が戻した文を書き換えた文に差し替え → 送信
     let committing = false
     let editStopped = false
+    // The rewind dialog is portalled. Its React owner renders both this pane and the controller.
+    const ownsPrompt = (button, e) => {
+      const owner = fiberPropsOf(button, p => p.prompt && p.controller, Infinity)
+      if (!owner || owner.prompt.itemId !== e.id || typeof owner.controller.settle !== 'function') return false
+      return !!fiberPropsOf(e.root, p => Array.isArray(p.children)
+        && p.children.some(child => child?.props?.controller === owner.controller), Infinity)
+    }
     const commit = async () => {
       const e = edit
       if (!e || committing || editStopped) return
@@ -440,7 +463,7 @@
         const item = itemById(e.root, e.id)
         const rw = item && item.querySelector(REWIND)
         if (!rw || !e.root.contains(rw) || rw.disabled || rw.getAttribute('aria-disabled') === 'true') { notify({ title: t('巻き戻せませんでした', 'Could not rewind'), body: t('エージェントが動いている間や、巻き戻しに対応していない会話では使えません。', 'Unavailable while the agent is running or in unsupported chats.') }); return }
-        const confirmSelector = '[role="dialog"] button, [role="alertdialog"] button, [data-state="open"] button'
+        const confirmSelector = '[role="dialog"] button, [role="alertdialog"] button'
         const existing = new Set([...document.querySelectorAll(confirmSelector)].filter((b) => b.offsetParent !== null))
         rw.click()
         const ok = await waitFor(() => {
@@ -448,6 +471,7 @@
           return [...document.querySelectorAll(confirmSelector)]
             .find((b) => !existing.has(b)
               && /^(?:巻き戻す|Rewind)$/.test(b.textContent.trim())
+              && ownsPrompt(b, e)
               && b.offsetParent !== null
               && !b.disabled
               && b.getAttribute('aria-disabled') !== 'true')
@@ -455,6 +479,7 @@
         if (editStopped || edit !== e) return
         if (!samePane() || !item.isConnected) { endEdit(false); recover(); return }
         if (!ok || ok === 'abort') { notify({ title: t('巻き戻しを確認できませんでした', 'Could not confirm rewind') }); return }
+        if (!ok.isConnected || !ownsPrompt(ok, e) || !item.contains(rw)) return
         ok.click()
         endEdit(false)
         const removed = await waitFor(() => editStopped || !itemById(e.root, e.id) || !samePane(), 15000)
@@ -585,9 +610,12 @@
       unsubEditPref()
       mo.disconnect()
       if (frame !== null) cancelAnimationFrame(frame)
-      endEdit(false)
-      document.removeEventListener('keydown', onKey, true); document.removeEventListener('keydown', onEsc, true); document.removeEventListener('click', onClick, true)
-      cleanupDom()
+      try { endEdit(true) } finally {
+        document.removeEventListener('keydown', onKey, true)
+        document.removeEventListener('keydown', onEsc, true)
+        document.removeEventListener('click', onClick, true)
+        cleanupDom()
+      }
     } }
   }) }
   // 4. 左の一覧に、閉じた会話も並べる（ChatGPT・Claude のように、開いているタブかどうかに関係なく全部出す）
@@ -602,7 +630,7 @@
   //      b) Orca の一覧が行だけの形 → その一覧の中
   //      c) Orca の一覧が無い（開いている会話が 0 件）→ 自前の一覧。開閉は直前の Orca の一覧の状態を引き継ぐ
   //    並びは最後に使った順。開いている会話（Orca の行）も同じ順に並べ替える（CSS の order）
-  const HIST_REV = 51
+  const HIST_REV = 53
   if (window.__cueHist?.rev !== HIST_REV) { whenReady(() => {
     const previousHistory = window.__cueHist
     previousHistory?.stop?.()
@@ -998,12 +1026,12 @@
       if (Date.now() - at > 4000) { recentlyReopened.delete(sid); return false }
       return true
     }
-    const rowStatusInfo = (row, tabs) => {
+    const STATUS_DOT = ':scope > span.inline-flex.items-center.justify-center:not([data-agent-icon], .cue-icon)'
+    const rowStatusInfo = (row, tabs, dot = row.querySelector(STATUS_DOT)) => {
       const pk = paneKeyOf(row)
       const tab = pk ? (tabs?.get(pk.slice(0, pk.lastIndexOf(':'))) || tabs?.get(pk) || null) : null
       if (!tab?.sid) return null
       let state = null, unread = false, stamp = null, queued = false
-      const dot = row.querySelector(':scope > span.inline-flex:first-child')
       const dotProps = fiberPropsOf(dot, (p) => typeof p.state === 'string', 10)
       if (dotProps) {
         state = dotProps.state
@@ -1072,12 +1100,11 @@
     const cleanupDom = (clearLegacyOrder = false) => {
       cancelModal?.()
       closeMenu()
-      document.querySelectorAll('.cue-closed-row, .cue-date-sep, .cue-hist-own, .cue-history-menu, .cue-confirm, .cue-row-actions').forEach((el) => el.remove())
-      const classes = ['cue-flat-folded', 'cue-own-fold', 'cue-own-folded', 'cue-flat-repo', 'cue-flat-wt', 'cue-flat-active', 'cue-worktree-blocked',
+      document.querySelectorAll('.cue-fold-toggle, .cue-closed-row, .cue-date-sep, .cue-hist-own, .cue-history-menu, .cue-confirm, .cue-row-actions').forEach((el) => el.remove())
+      const classes = ['cue-flat-folded',
         'cue-pinned', 'cue-status-seen', 'cue-status-shown', 'cue-bucket-hidden', 'cue-archived-hidden', 'cue-menu-open']
       for (const el of document.querySelectorAll(classes.map((name) => '.' + name).join(', '))) {
         el.classList.remove(...classes)
-        delete el.dataset.cueFlatWorktreeId
       }
       for (const [item, order] of originalOrders) setOrder(item, order)
       originalOrders.clear()
@@ -1153,8 +1180,26 @@
           box = own
           customFold = !isFlat
         } else if (own) { own.remove(); own = null } // 開いている会話も履歴も 0 件 → 何も置かない
-        card?.classList.toggle('cue-own-fold', customFold)
-        card?.classList.toggle('cue-own-folded', customFold && folded.has(wid))
+        // Keep the host's disclosure control in its tree. Only hide it when a real header button is mounted.
+        const head = card?.querySelector('[data-worktree-card-hover-trigger]')
+        const title = head?.querySelector('[data-worktree-title-inline-rename]')
+        let toggle = card?.querySelector('.cue-fold-toggle')
+        if (!head || isFlat || (!customFold && !orcaList?.querySelector(SUMMARY))) toggle?.remove()
+        else {
+          if (!toggle) {
+            toggle = document.createElement('button')
+            toggle.type = 'button'
+            toggle.className = 'cue-fold-toggle'
+            for (const ev of ['pointerdown', 'mousedown', 'dblclick']) toggle.addEventListener(ev, ev => ev.stopPropagation())
+          }
+          if (title && !title.closest('button, a') && title.parentElement === head) {
+            if (title.nextElementSibling !== toggle) title.after(toggle)
+          } else if (toggle.parentElement !== head) head.append(toggle)
+          const expanded = String(!folded.has(wid))
+          if (toggle.getAttribute('aria-expanded') !== expanded) toggle.setAttribute('aria-expanded', expanded)
+          const label = t('会話一覧', 'Conversations') + ' ' + (title?.textContent || '')
+          if (toggle.getAttribute('aria-label') !== label) toggle.setAttribute('aria-label', label)
+        }
         if (!sessions || !box) continue
 
         // Orca 本体の履歴から再度開かれたアーカイブ会話は自動で解除する（直前にアーカイブしてタブ閉じ待ちのものは除く）
@@ -1252,14 +1297,14 @@
             const b = t?.sid ? bucketOfSid.get(t.sid) : null
             const bucketHidden = !!(useDateSeps && b && !focused && isBucketFolded(wid, b))
             if (item.classList.contains('cue-bucket-hidden') !== bucketHidden) item.classList.toggle('cue-bucket-hidden', bucketHidden)
-            const info = rowStatusInfo(row, tabs)
+            const dotEl = row.querySelector(STATUS_DOT)
+            const info = rowStatusInfo(row, tabs, dotEl)
             if (info && focused && t?.sid && (t.sid !== lastFocusedSid || isRecentlyReopened(t.sid))) markStatusSeen(info)
             const hideDot = shouldHideDot(info, focused)
             if (row.classList.contains('cue-status-seen') !== hideDot) row.classList.toggle('cue-status-seen', hideDot)
             // 作業中などの印が見えている行: 印をサービスの印の列に置き、題名の位置を他の行とそろえる（CSS）
-            const dotEl = row.firstElementChild
             const showDot = Boolean(info && !hideDot &&
-              dotEl?.matches('span.inline-flex:not([data-agent-icon], [hidden], .hidden, [aria-label="完了"], [aria-label="処理完了"], [aria-label="Done"], [aria-label="Completed"])') &&
+              dotEl?.matches(':not([hidden], .hidden, [aria-label="完了"], [aria-label="処理完了"], [aria-label="Done"], [aria-label="Completed"])') &&
               dotEl.style.display !== 'none')
             if (row.classList.contains('cue-status-shown') !== showDot) row.classList.toggle('cue-status-shown', showDot)
             const hasUnique = !!(t?.sid && t.wid === wid && uniqueSessionIds.has(t.sid))
@@ -1452,7 +1497,7 @@
       const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false) } }
       const done = (v) => {
         cancelModal = null
-        wrap.remove()
+        dismiss(wrap)
         document.removeEventListener('keydown', key, true)
         resolve(v)
       }
@@ -1495,7 +1540,7 @@
       }
       const done = (v) => {
         cancelModal = null
-        wrap.remove()
+        dismiss(wrap)
         document.removeEventListener('keydown', key, true)
         resolve(v)
       }
@@ -1599,11 +1644,12 @@
         }
         return
       }
-      // 開閉ボタンのない一覧では、ワークツリー名で切り替える。
       const head = e.target.closest('[data-worktree-card-hover-trigger]')
-      if (!head || e.target.closest('button, a, input, [role="button"]')) return
-      const wt = head.closest(WT_SEL)
-      if (!wt || !head.closest('.cue-own-fold')) return
+      const toggle = head?.querySelector('.cue-fold-toggle')
+      const wt = head?.closest(WT_SEL)
+      if (!wt || !toggle || e.defaultPrevented || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return
+      if (!toggle.contains(e.target) && e.target.closest('button, a, input, textarea, [contenteditable], [role="button"], [data-worktree-title-inline-rename="editing"]')) return
+      e.preventDefault(); e.stopPropagation()
       const wid = wt.getAttribute('data-worktree-id')
       if (folded.has(wid)) folded.delete(wid); else folded.add(wid)
       saveFolded()
@@ -1717,7 +1763,7 @@
       menuAnchorRow = row || null
       menuAnchorRow?.classList.add('cue-menu-open')
       contextHandle = window.UIRuntime.ui.openContextMenu({
-        x, y, menu: m, groups, separatorClass: 'cue-ctx-sep', trigger: returnFocusEl,
+        x, y, menu: m, groups, exit: exitAnimation, separatorClass: 'cue-ctx-sep', trigger: returnFocusEl,
         onClose() {
           contextHandle = null
           menuAnchorRow?.classList.remove('cue-menu-open')
@@ -2508,7 +2554,7 @@
     else applyPref()
   }) }
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 19
+  const NEW_CHAT_REV = 20
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -2858,7 +2904,7 @@
       const { element, button, onChoice } = menu
       menu = null
       element.removeEventListener('click', onChoice)
-      element.remove()
+      dismiss(element)
       button.setAttribute('aria-expanded', 'false')
       if (restoreFocus && button.isConnected) button.focus({ preventScroll: true })
     }
@@ -2869,7 +2915,7 @@
       closeMenu()
       switching?.abort()
       controller.abort()
-      root.remove()
+      dismiss(root)
       tab?.remove()
       observer?.refresh()
       if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true })
@@ -3493,6 +3539,12 @@
       } else topRow?.remove()
       const slots = new Set()
       flatPairs = syncFlatRepoClasses(shell || document, current)
+      // Flat mode hides the worktree heading. Keep its native conversations reachable without history.
+      if (!pref('enableLeftHistory')) {
+        for (const row of flatPairs.byWorktree.keys()) {
+          row.querySelector('.compact-agent-summary-button[aria-expanded="false"]')?.click()
+        }
+      }
       const ensurePen = (slot, target) => {
         slots.add(slot)
         let button = pens.get(slot)
@@ -3647,7 +3699,6 @@
     }
     const applyPref = () => {
       if (stopped || !document?.body) return
-      if (!pref('enableLeftHistory')) { teardown(); return }
       const nextMode = quickLaunch()
       if (lifetime) {
         if (quickMode !== nextMode) {
@@ -3705,10 +3756,10 @@
   //    Orca の設定「使用量の表示形式」を、この処理用の印「«CUE»」付きの形式にしてある:
   //      «CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]
   //    印のある文字だけを読み取って作り直し、元の文字は CSS で隠す。印がなければ何もしない（Orca の表示のまま）
-  const USAGE_REV = 18
+  const USAGE_REV = 19
   if (window.__cueUsage?.rev !== USAGE_REV) { whenReady(() => {
     window.__cueUsage?.stop?.()
-    document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
+    document.querySelectorAll('.cue-usage, .cue-usage-plain').forEach((el) => el.remove())
     const MARK = '«CUE»'
     const parse = (text) => {
       if (!text.includes(MARK)) return []
@@ -3729,11 +3780,6 @@
       const marked = enabled && [...document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')]
         .some(src => src.textContent.includes(MARK))
       document.documentElement.classList.toggle('cue-meter-format', marked)
-      if (!enabled) {
-        document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
-        document.querySelectorAll('.cue-usage-src').forEach((el) => el.classList.remove('cue-usage-src'))
-        return
-      }
       // 元の文字と整形済みの表示は同じ親を持つため、可視性の読み取りを共有する。
       const visibility = new WeakMap()
       const shown = (el) => {
@@ -3745,7 +3791,7 @@
         return visibility.get(parent)
       }
       // 元の文字が入れ替わったあとに残った表示を片付ける（作り直した表示は、元の文字のすぐ後ろにだけ置く）
-      for (const el of document.querySelectorAll('.cue-usage')) {
+      for (const el of document.querySelectorAll('.cue-usage, .cue-usage-plain')) {
         const src = el.previousElementSibling
         if (!src || !src.matches('span.whitespace-pre.tabular-nums') || !src.textContent.includes(MARK) || !shown(el)) el.remove()
       }
@@ -3754,13 +3800,20 @@
         if (!shown(src)) continue // Orca が隠している版（幅が足りないとき用の短い版など）は扱わない
         const items = parse(src.textContent)
         let mine = src.nextElementSibling
-        if (!mine || !mine.classList.contains('cue-usage')) {
+        if (!mine || !mine.matches('.cue-usage, .cue-usage-plain')) {
           if (!items.length) { src.classList.remove('cue-usage-src'); continue } // 読み取れなければ元の表示を出す
           mine = document.createElement('span'); mine.className = 'cue-usage'
           src.after(mine)
         }
         if (!items.length) { mine.remove(); src.classList.remove('cue-usage-src'); continue }
         src.classList.add('cue-usage-src')
+        mine.className = enabled ? 'cue-usage' : 'cue-usage-plain'
+        if (!enabled) {
+          const text = items.map(({ k, v, t }) => k + ' ' + v + '%' + (t ? ' (' + t + ')' : '')).join('  ')
+          if (mine.textContent !== text) mine.textContent = text
+          delete mine.dataset.h
+          continue
+        }
         const signature = JSON.stringify(items)
         if (mine.dataset.h !== signature) { mine.replaceChildren(...items.map(usageRow)); mine.dataset.h = signature }
       }
@@ -3780,7 +3833,7 @@
     }
     const observer = watchMountedTargets(statusTargets, statusSelector,
       { childList: true, subtree: true, characterData: true },
-      (records) => { if (affectsSelector(records, '[data-usage-trigger], .cue-usage')) schedule() }, schedule)
+      (records) => { if (affectsSelector(records, '[data-usage-trigger], .cue-usage, .cue-usage-plain')) schedule() }, schedule)
     apply()
     const unsubUsagePref = onPrefChange(apply)
     window.__cueUsage = { rev: USAGE_REV, usageRow, stop: () => {
@@ -3788,7 +3841,7 @@
       document.documentElement.classList.remove('cue-meter-format')
       unsubUsagePref()
       observer.disconnect()
-      document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
+      document.querySelectorAll('.cue-usage, .cue-usage-plain').forEach((el) => el.remove())
       document.querySelectorAll('.cue-usage-src').forEach((el) => el.classList.remove('cue-usage-src'))
     } }
   }) }
@@ -3859,7 +3912,7 @@
   //    Orca は起動時に Claude の使用量だけをすぐ取り、残り（Codex など）は 1 秒後に「ウィンドウにフォーカスがあれば」取る作り。
   //    起動直後はまだフォーカスがないことが多く空振りし、次は 15 分後の定期更新まで Codex が出ない。
   //    そこで、起動後にウィンドウへフォーカスが入ったら、Orca の取り直し（↻ と同じもの）を 1 回だけ呼ぶ
-  const BOOT_REV = 4
+  const BOOT_REV = 5
   if (!window.__cueStartupRefresh) {
     window.__cueStartupRefresh = true
     const run = () => {
@@ -3888,8 +3941,7 @@
     let timer = null
     const close = () => {
       if (timer) { clearTimeout(timer); timer = null }
-      el.remove()
-      if (!stack.firstElementChild) stack.remove()
+      dismiss(el, () => { if (!stack.firstElementChild) stack.remove() })
     }
     const h = document.createElement('div'); h.className = 'cue-toast-title'; h.textContent = title; el.appendChild(h)
     if (body) { const b = document.createElement('div'); b.className = 'cue-toast-body'; b.textContent = body; el.appendChild(b) }

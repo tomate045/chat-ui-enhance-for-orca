@@ -1,5 +1,5 @@
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 19
+  const NEW_CHAT_REV = 20
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -349,7 +349,7 @@
       const { element, button, onChoice } = menu
       menu = null
       element.removeEventListener('click', onChoice)
-      element.remove()
+      dismiss(element)
       button.setAttribute('aria-expanded', 'false')
       if (restoreFocus && button.isConnected) button.focus({ preventScroll: true })
     }
@@ -360,7 +360,7 @@
       closeMenu()
       switching?.abort()
       controller.abort()
-      root.remove()
+      dismiss(root)
       tab?.remove()
       observer?.refresh()
       if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true })
@@ -984,6 +984,12 @@
       } else topRow?.remove()
       const slots = new Set()
       flatPairs = syncFlatRepoClasses(shell || document, current)
+      // Flat mode hides the worktree heading. Keep its native conversations reachable without history.
+      if (!pref('enableLeftHistory')) {
+        for (const row of flatPairs.byWorktree.keys()) {
+          row.querySelector('.compact-agent-summary-button[aria-expanded="false"]')?.click()
+        }
+      }
       const ensurePen = (slot, target) => {
         slots.add(slot)
         let button = pens.get(slot)
@@ -1138,7 +1144,6 @@
     }
     const applyPref = () => {
       if (stopped || !document?.body) return
-      if (!pref('enableLeftHistory')) { teardown(); return }
       const nextMode = quickLaunch()
       if (lifetime) {
         if (quickMode !== nextMode) {

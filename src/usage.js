@@ -2,10 +2,10 @@
   //    Orca の設定「使用量の表示形式」を、この処理用の印「«CUE»」付きの形式にしてある:
   //      «CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]
   //    印のある文字だけを読み取って作り直し、元の文字は CSS で隠す。印がなければ何もしない（Orca の表示のまま）
-  const USAGE_REV = 18
+  const USAGE_REV = 19
   if (window.__cueUsage?.rev !== USAGE_REV) { whenReady(() => {
     window.__cueUsage?.stop?.()
-    document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
+    document.querySelectorAll('.cue-usage, .cue-usage-plain').forEach((el) => el.remove())
     const MARK = '«CUE»'
     const parse = (text) => {
       if (!text.includes(MARK)) return []
@@ -26,11 +26,6 @@
       const marked = enabled && [...document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')]
         .some(src => src.textContent.includes(MARK))
       document.documentElement.classList.toggle('cue-meter-format', marked)
-      if (!enabled) {
-        document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
-        document.querySelectorAll('.cue-usage-src').forEach((el) => el.classList.remove('cue-usage-src'))
-        return
-      }
       // 元の文字と整形済みの表示は同じ親を持つため、可視性の読み取りを共有する。
       const visibility = new WeakMap()
       const shown = (el) => {
@@ -42,7 +37,7 @@
         return visibility.get(parent)
       }
       // 元の文字が入れ替わったあとに残った表示を片付ける（作り直した表示は、元の文字のすぐ後ろにだけ置く）
-      for (const el of document.querySelectorAll('.cue-usage')) {
+      for (const el of document.querySelectorAll('.cue-usage, .cue-usage-plain')) {
         const src = el.previousElementSibling
         if (!src || !src.matches('span.whitespace-pre.tabular-nums') || !src.textContent.includes(MARK) || !shown(el)) el.remove()
       }
@@ -51,13 +46,20 @@
         if (!shown(src)) continue // Orca が隠している版（幅が足りないとき用の短い版など）は扱わない
         const items = parse(src.textContent)
         let mine = src.nextElementSibling
-        if (!mine || !mine.classList.contains('cue-usage')) {
+        if (!mine || !mine.matches('.cue-usage, .cue-usage-plain')) {
           if (!items.length) { src.classList.remove('cue-usage-src'); continue } // 読み取れなければ元の表示を出す
           mine = document.createElement('span'); mine.className = 'cue-usage'
           src.after(mine)
         }
         if (!items.length) { mine.remove(); src.classList.remove('cue-usage-src'); continue }
         src.classList.add('cue-usage-src')
+        mine.className = enabled ? 'cue-usage' : 'cue-usage-plain'
+        if (!enabled) {
+          const text = items.map(({ k, v, t }) => k + ' ' + v + '%' + (t ? ' (' + t + ')' : '')).join('  ')
+          if (mine.textContent !== text) mine.textContent = text
+          delete mine.dataset.h
+          continue
+        }
         const signature = JSON.stringify(items)
         if (mine.dataset.h !== signature) { mine.replaceChildren(...items.map(usageRow)); mine.dataset.h = signature }
       }
@@ -77,7 +79,7 @@
     }
     const observer = watchMountedTargets(statusTargets, statusSelector,
       { childList: true, subtree: true, characterData: true },
-      (records) => { if (affectsSelector(records, '[data-usage-trigger], .cue-usage')) schedule() }, schedule)
+      (records) => { if (affectsSelector(records, '[data-usage-trigger], .cue-usage, .cue-usage-plain')) schedule() }, schedule)
     apply()
     const unsubUsagePref = onPrefChange(apply)
     window.__cueUsage = { rev: USAGE_REV, usageRow, stop: () => {
@@ -85,7 +87,7 @@
       document.documentElement.classList.remove('cue-meter-format')
       unsubUsagePref()
       observer.disconnect()
-      document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
+      document.querySelectorAll('.cue-usage, .cue-usage-plain').forEach((el) => el.remove())
       document.querySelectorAll('.cue-usage-src').forEach((el) => el.classList.remove('cue-usage-src'))
     } }
   }) }

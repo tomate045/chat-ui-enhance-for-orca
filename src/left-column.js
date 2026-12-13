@@ -10,7 +10,7 @@
   //      b) Orca の一覧が行だけの形 → その一覧の中
   //      c) Orca の一覧が無い（開いている会話が 0 件）→ 自前の一覧。開閉は直前の Orca の一覧の状態を引き継ぐ
   //    並びは最後に使った順。開いている会話（Orca の行）も同じ順に並べ替える（CSS の order）
-  const HIST_REV = 51
+  const HIST_REV = 53
   if (window.__cueHist?.rev !== HIST_REV) { whenReady(() => {
     const previousHistory = window.__cueHist
     previousHistory?.stop?.()
@@ -406,12 +406,12 @@
       if (Date.now() - at > 4000) { recentlyReopened.delete(sid); return false }
       return true
     }
-    const rowStatusInfo = (row, tabs) => {
+    const STATUS_DOT = ':scope > span.inline-flex.items-center.justify-center:not([data-agent-icon], .cue-icon)'
+    const rowStatusInfo = (row, tabs, dot = row.querySelector(STATUS_DOT)) => {
       const pk = paneKeyOf(row)
       const tab = pk ? (tabs?.get(pk.slice(0, pk.lastIndexOf(':'))) || tabs?.get(pk) || null) : null
       if (!tab?.sid) return null
       let state = null, unread = false, stamp = null, queued = false
-      const dot = row.querySelector(':scope > span.inline-flex:first-child')
       const dotProps = fiberPropsOf(dot, (p) => typeof p.state === 'string', 10)
       if (dotProps) {
         state = dotProps.state
@@ -480,12 +480,11 @@
     const cleanupDom = (clearLegacyOrder = false) => {
       cancelModal?.()
       closeMenu()
-      document.querySelectorAll('.cue-closed-row, .cue-date-sep, .cue-hist-own, .cue-history-menu, .cue-confirm, .cue-row-actions').forEach((el) => el.remove())
-      const classes = ['cue-flat-folded', 'cue-own-fold', 'cue-own-folded', 'cue-flat-repo', 'cue-flat-wt', 'cue-flat-active', 'cue-worktree-blocked',
+      document.querySelectorAll('.cue-fold-toggle, .cue-closed-row, .cue-date-sep, .cue-hist-own, .cue-history-menu, .cue-confirm, .cue-row-actions').forEach((el) => el.remove())
+      const classes = ['cue-flat-folded',
         'cue-pinned', 'cue-status-seen', 'cue-status-shown', 'cue-bucket-hidden', 'cue-archived-hidden', 'cue-menu-open']
       for (const el of document.querySelectorAll(classes.map((name) => '.' + name).join(', '))) {
         el.classList.remove(...classes)
-        delete el.dataset.cueFlatWorktreeId
       }
       for (const [item, order] of originalOrders) setOrder(item, order)
       originalOrders.clear()
@@ -561,8 +560,26 @@
           box = own
           customFold = !isFlat
         } else if (own) { own.remove(); own = null } // 開いている会話も履歴も 0 件 → 何も置かない
-        card?.classList.toggle('cue-own-fold', customFold)
-        card?.classList.toggle('cue-own-folded', customFold && folded.has(wid))
+        // Keep the host's disclosure control in its tree. Only hide it when a real header button is mounted.
+        const head = card?.querySelector('[data-worktree-card-hover-trigger]')
+        const title = head?.querySelector('[data-worktree-title-inline-rename]')
+        let toggle = card?.querySelector('.cue-fold-toggle')
+        if (!head || isFlat || (!customFold && !orcaList?.querySelector(SUMMARY))) toggle?.remove()
+        else {
+          if (!toggle) {
+            toggle = document.createElement('button')
+            toggle.type = 'button'
+            toggle.className = 'cue-fold-toggle'
+            for (const ev of ['pointerdown', 'mousedown', 'dblclick']) toggle.addEventListener(ev, ev => ev.stopPropagation())
+          }
+          if (title && !title.closest('button, a') && title.parentElement === head) {
+            if (title.nextElementSibling !== toggle) title.after(toggle)
+          } else if (toggle.parentElement !== head) head.append(toggle)
+          const expanded = String(!folded.has(wid))
+          if (toggle.getAttribute('aria-expanded') !== expanded) toggle.setAttribute('aria-expanded', expanded)
+          const label = t('会話一覧', 'Conversations') + ' ' + (title?.textContent || '')
+          if (toggle.getAttribute('aria-label') !== label) toggle.setAttribute('aria-label', label)
+        }
         if (!sessions || !box) continue
 
         // Orca 本体の履歴から再度開かれたアーカイブ会話は自動で解除する（直前にアーカイブしてタブ閉じ待ちのものは除く）
@@ -660,14 +677,14 @@
             const b = t?.sid ? bucketOfSid.get(t.sid) : null
             const bucketHidden = !!(useDateSeps && b && !focused && isBucketFolded(wid, b))
             if (item.classList.contains('cue-bucket-hidden') !== bucketHidden) item.classList.toggle('cue-bucket-hidden', bucketHidden)
-            const info = rowStatusInfo(row, tabs)
+            const dotEl = row.querySelector(STATUS_DOT)
+            const info = rowStatusInfo(row, tabs, dotEl)
             if (info && focused && t?.sid && (t.sid !== lastFocusedSid || isRecentlyReopened(t.sid))) markStatusSeen(info)
             const hideDot = shouldHideDot(info, focused)
             if (row.classList.contains('cue-status-seen') !== hideDot) row.classList.toggle('cue-status-seen', hideDot)
             // 作業中などの印が見えている行: 印をサービスの印の列に置き、題名の位置を他の行とそろえる（CSS）
-            const dotEl = row.firstElementChild
             const showDot = Boolean(info && !hideDot &&
-              dotEl?.matches('span.inline-flex:not([data-agent-icon], [hidden], .hidden, [aria-label="完了"], [aria-label="処理完了"], [aria-label="Done"], [aria-label="Completed"])') &&
+              dotEl?.matches(':not([hidden], .hidden, [aria-label="完了"], [aria-label="処理完了"], [aria-label="Done"], [aria-label="Completed"])') &&
               dotEl.style.display !== 'none')
             if (row.classList.contains('cue-status-shown') !== showDot) row.classList.toggle('cue-status-shown', showDot)
             const hasUnique = !!(t?.sid && t.wid === wid && uniqueSessionIds.has(t.sid))
@@ -860,7 +877,7 @@
       const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false) } }
       const done = (v) => {
         cancelModal = null
-        wrap.remove()
+        dismiss(wrap)
         document.removeEventListener('keydown', key, true)
         resolve(v)
       }
@@ -903,7 +920,7 @@
       }
       const done = (v) => {
         cancelModal = null
-        wrap.remove()
+        dismiss(wrap)
         document.removeEventListener('keydown', key, true)
         resolve(v)
       }
@@ -1007,11 +1024,12 @@
         }
         return
       }
-      // 開閉ボタンのない一覧では、ワークツリー名で切り替える。
       const head = e.target.closest('[data-worktree-card-hover-trigger]')
-      if (!head || e.target.closest('button, a, input, [role="button"]')) return
-      const wt = head.closest(WT_SEL)
-      if (!wt || !head.closest('.cue-own-fold')) return
+      const toggle = head?.querySelector('.cue-fold-toggle')
+      const wt = head?.closest(WT_SEL)
+      if (!wt || !toggle || e.defaultPrevented || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return
+      if (!toggle.contains(e.target) && e.target.closest('button, a, input, textarea, [contenteditable], [role="button"], [data-worktree-title-inline-rename="editing"]')) return
+      e.preventDefault(); e.stopPropagation()
       const wid = wt.getAttribute('data-worktree-id')
       if (folded.has(wid)) folded.delete(wid); else folded.add(wid)
       saveFolded()
@@ -1125,7 +1143,7 @@
       menuAnchorRow = row || null
       menuAnchorRow?.classList.add('cue-menu-open')
       contextHandle = window.UIRuntime.ui.openContextMenu({
-        x, y, menu: m, groups, separatorClass: 'cue-ctx-sep', trigger: returnFocusEl,
+        x, y, menu: m, groups, exit: exitAnimation, separatorClass: 'cue-ctx-sep', trigger: returnFocusEl,
         onClose() {
           contextHandle = null
           menuAnchorRow?.classList.remove('cue-menu-open')

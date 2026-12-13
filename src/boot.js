@@ -2,7 +2,7 @@
   //    Orca は起動時に Claude の使用量だけをすぐ取り、残り（Codex など）は 1 秒後に「ウィンドウにフォーカスがあれば」取る作り。
   //    起動直後はまだフォーカスがないことが多く空振りし、次は 15 分後の定期更新まで Codex が出ない。
   //    そこで、起動後にウィンドウへフォーカスが入ったら、Orca の取り直し（↻ と同じもの）を 1 回だけ呼ぶ
-  const BOOT_REV = 4
+  const BOOT_REV = 5
   if (!window.__cueStartupRefresh) {
     window.__cueStartupRefresh = true
     const run = () => {
@@ -31,8 +31,7 @@
     let timer = null
     const close = () => {
       if (timer) { clearTimeout(timer); timer = null }
-      el.remove()
-      if (!stack.firstElementChild) stack.remove()
+      dismiss(el, () => { if (!stack.firstElementChild) stack.remove() })
     }
     const h = document.createElement('div'); h.className = 'cue-toast-title'; h.textContent = title; el.appendChild(h)
     if (body) { const b = document.createElement('div'); b.className = 'cue-toast-body'; b.textContent = body; el.appendChild(b) }

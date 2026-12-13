@@ -8,6 +8,22 @@
     }
     return null
   }
+  // Release input immediately. Only transient surfaces remain for the short visual exit.
+  const exitAnimation = el => {
+    if (!el.isConnected || !el.animate) return null
+    const style = getComputedStyle(el)
+    const duration = parseFloat(style.getPropertyValue('--cue-dur-quick'))
+    return duration > 0 ? el.animate([{ opacity: style.opacity }, { opacity: 0 }],
+      { duration, easing: 'ease-out', fill: 'forwards' }) : null
+  }
+  const dismiss = (el, after) => {
+    el.inert = true
+    const remove = () => { el.remove(); after?.() }
+    const animation = exitAnimation(el)
+    if (animation) animation.finished.then(remove, remove)
+    else remove()
+  }
+
   const notify = (options) => window.__cue?.toast?.(options)
 
   const affectsSelector = (records, selector, includeTarget = true) => records.some((record) => {

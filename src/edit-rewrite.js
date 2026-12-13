@@ -1,7 +1,7 @@
   // 3. 自分のメッセージを書き換えてやり直す（Claude・Codex のみ。Orca の巻き戻しに対応したエージェントだけ）
   //    鉛筆を押すと元の文が入力欄に入るだけで、会話はまだ消さない。送信した時点で巻き戻しを確定し、書き換えた文を送る
   //    Orca の「ここに巻き戻す」ボタンは CSS で隠し、裏で使う
-  const EDIT_REV = 21
+  const EDIT_REV = 22
   if (window.__cueEdit?.rev !== EDIT_REV) { whenReady(() => {
     window.__cueEdit?.stop?.()
     const REWIND = 'button:has(> svg.lucide-history), button:has(> svg.lucide-undo-2), button:has(> svg.lucide-undo2)'
@@ -42,7 +42,7 @@
       const e = edit; edit = null
       e.bar.remove()
       document.querySelectorAll('.cue-editing').forEach((el) => el.classList.remove('cue-editing'))
-      if (restore && e.ed.isConnected && e.scope.dataset.nativeChatComposerScope === e.key) e.ed.editor.commands.setContent(e.draft, true)
+      if (restore && e.ed.isConnected && e.scope.contains(e.ed) && e.root.contains(e.scope) && e.scope.dataset.nativeChatComposerScope === e.key) e.ed.editor.commands.setContent(e.draft, true)
     }
     const startEdit = (item) => {
       const target = editTarget(item)
@@ -64,6 +64,13 @@
     // 送信の確定：巻き戻し → Orca が戻した文を書き換えた文に差し替え → 送信
     let committing = false
     let editStopped = false
+    // The rewind dialog is portalled. Its React owner renders both this pane and the controller.
+    const ownsPrompt = (button, e) => {
+      const owner = fiberPropsOf(button, p => p.prompt && p.controller, Infinity)
+      if (!owner || owner.prompt.itemId !== e.id || typeof owner.controller.settle !== 'function') return false
+      return !!fiberPropsOf(e.root, p => Array.isArray(p.children)
+        && p.children.some(child => child?.props?.controller === owner.controller), Infinity)
+    }
     const commit = async () => {
       const e = edit
       if (!e || committing || editStopped) return
@@ -79,7 +86,7 @@
         const item = itemById(e.root, e.id)
         const rw = item && item.querySelector(REWIND)
         if (!rw || !e.root.contains(rw) || rw.disabled || rw.getAttribute('aria-disabled') === 'true') { notify({ title: t('巻き戻せませんでした', 'Could not rewind'), body: t('エージェントが動いている間や、巻き戻しに対応していない会話では使えません。', 'Unavailable while the agent is running or in unsupported chats.') }); return }
-        const confirmSelector = '[role="dialog"] button, [role="alertdialog"] button, [data-state="open"] button'
+        const confirmSelector = '[role="dialog"] button, [role="alertdialog"] button'
         const existing = new Set([...document.querySelectorAll(confirmSelector)].filter((b) => b.offsetParent !== null))
         rw.click()
         const ok = await waitFor(() => {
@@ -87,6 +94,7 @@
           return [...document.querySelectorAll(confirmSelector)]
             .find((b) => !existing.has(b)
               && /^(?:巻き戻す|Rewind)$/.test(b.textContent.trim())
+              && ownsPrompt(b, e)
               && b.offsetParent !== null
               && !b.disabled
               && b.getAttribute('aria-disabled') !== 'true')
@@ -94,6 +102,7 @@
         if (editStopped || edit !== e) return
         if (!samePane() || !item.isConnected) { endEdit(false); recover(); return }
         if (!ok || ok === 'abort') { notify({ title: t('巻き戻しを確認できませんでした', 'Could not confirm rewind') }); return }
+        if (!ok.isConnected || !ownsPrompt(ok, e) || !item.contains(rw)) return
         ok.click()
         endEdit(false)
         const removed = await waitFor(() => editStopped || !itemById(e.root, e.id) || !samePane(), 15000)
@@ -224,8 +233,11 @@
       unsubEditPref()
       mo.disconnect()
       if (frame !== null) cancelAnimationFrame(frame)
-      endEdit(false)
-      document.removeEventListener('keydown', onKey, true); document.removeEventListener('keydown', onEsc, true); document.removeEventListener('click', onClick, true)
-      cleanupDom()
+      try { endEdit(true) } finally {
+        document.removeEventListener('keydown', onKey, true)
+        document.removeEventListener('keydown', onEsc, true)
+        document.removeEventListener('click', onClick, true)
+        cleanupDom()
+      }
     } }
   }) }

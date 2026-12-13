@@ -21,7 +21,7 @@
       enableNoWorktreeMode: true,
     }
     const PLUGIN_ID = 'chat-ui-enhance'
-    const FALLBACK_KEYS = ['tomathinn.chat-ui-enhance', 'tomate045.chat-ui-enhance', 'personal.chat-ui-enhance', 'local.chat-ui-enhance']
+    const FALLBACK_KEYS = ['tomate045.chat-ui-enhance', 'personal.chat-ui-enhance', 'local.chat-ui-enhance']
     const values = { ...DEFAULTS }
     const listeners = new Set()
     let prefsStopped = false, pendingSync = null
