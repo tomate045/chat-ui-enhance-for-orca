@@ -25,9 +25,8 @@ html:root, html.dark:root {
   --cue-ease-std: cubic-bezier(.4, 0, .2, 1);   /* Orca の既定と同じ */
   --cue-ease-out: cubic-bezier(.2, .8, .2, 1);
   --cue-ease: var(--cue-dur-out) var(--cue-ease-std);   /* 色の変化。ホバー中だけ下の「モーション」で 90ms に縮める */
-  /* 影は 4 つだけ: lift（背景の上のパネル色の物）・lift-soft（lift の下に淡い広がり。パネルの上に置く入力欄）・float（浮かぶ物）・modal（ダイアログ）。枠線を持つ物は drop だけ使う */
+  /* チャット固有の面と通知は CUE の影を使う。メニューとダイアログは Runtime に合わせる。 */
   --cue-shadow-float: 0 0 0 1px var(--cue-hair), var(--cue-drop-float);
-  --cue-shadow-modal: 0 0 0 1px var(--cue-hair), var(--cue-drop-modal);
   /* 上段: 中央パネルの上端を検索欄の上端（43）にそろえ、タイトルバーの中身は上段（0〜43）の中心 21.5 に置く */
   --cue-top: 43px; --cue-top-axis: 21.5px;
   /* 折りたたみの矢印（lucide の chevron-down） */
@@ -50,7 +49,6 @@ html:root {
   --cue-shadow-lift: 0 0 0 1px var(--cue-hair), 0 1px 2px rgb(0 0 0 / .05);
   --cue-shadow-lift-soft: var(--cue-shadow-lift), 0 4px 16px -8px rgb(0 0 0 / .14);
   --cue-drop-float: 0 1px 2px rgb(0 0 0 / .05), 0 14px 36px -10px rgb(0 0 0 / .22);
-  --cue-drop-modal: 0 24px 56px -12px rgb(0 0 0 / .28);
 }
 /* ダーク: 元の muted 56%・faint 50% のままで 4.5:1 以上（前景 #f0f0f0 で muted 5.71 / 5.49、faint 4.79 / 4.66） */
 html.dark:root {
@@ -63,7 +61,6 @@ html.dark:root {
   --cue-shadow-lift: 0 0 0 1px var(--cue-hair), 0 1px 2px rgb(0 0 0 / .3);
   --cue-shadow-lift-soft: var(--cue-shadow-lift), 0 4px 16px -8px rgb(0 0 0 / .5);
   --cue-drop-float: 0 1px 2px rgb(0 0 0 / .4), 0 16px 40px -10px rgb(0 0 0 / .6);
-  --cue-drop-modal: 0 24px 56px -12px rgb(0 0 0 / .7);
 }
 
 /* ---------- 0. 画面全体 ---------- */
@@ -655,28 +652,7 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
 }
 
 /* ---------- メニュー・ポップアップ・ダイアログ ---------- */
-/* 浮く面はすべて同じ角丸・細い線・やわらかい影にそろえる */
-[data-slot="dropdown-menu-content"],
-[data-slot="context-menu-content"],
-[data-slot="context-menu-sub-content"],
-[data-slot="dropdown-menu-sub-content"],
-[data-slot="popover-content"],
-[data-slot="select-content"] {
-  border-radius: var(--cue-radius-lg) !important;
-  border-color: var(--cue-hair) !important;
-  box-shadow: var(--cue-drop-float) !important;
-}
-/* メニューの項目: 少し高さを持たせ、角丸の選択面に。
-   右クリックの「タブの色」の丸（data-variant="swatch"。新しい Orca は [data-tab-color-track] の中、古い Orca は .flex-wrap の中）は
-   Orca の 16px の丸のまま残すため外す（高さ 30・四角い角丸が付くと、高さ 26 の帯からはみ出して切れる） */
-[role="menuitem"]:not([data-variant="swatch"], [data-tab-color-track] > *, .flex-wrap > *),
-[role="menuitemradio"], [role="menuitemcheckbox"], [data-slot="select-item"] {
-  border-radius: var(--cue-radius-sm) !important;
-  min-height: var(--cue-h-row);
-  font-size: var(--cue-text-body) !important;
-}
-[data-slot$="menu-separator"] { background: var(--cue-hair) !important; }
-
+/* 純正のメニュー・選択欄・ポップオーバーは Orca の面と項目の指定を維持する。 */
 /* モデル選択などの検索付きポップアップ: 文字を一段大きく、検索欄の帯をなくす */
 [data-slot="popover-content"] [cmdk-item] { font-size: var(--cue-text-body) !important; border-radius: var(--cue-radius-sm) !important; padding-block: 6px !important; }
 [data-slot="popover-content"] [cmdk-item] .text-xs { font-size: var(--cue-text-label) !important; }
@@ -686,13 +662,7 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
 }
 [data-slot="command-item"][data-selected="true"] { background: var(--cue-fill-hover) !important; }
 
-/* コマンドパレット（Ctrl+K）: 角丸を大きく、背景の暗さを弱める */
-[data-slot="dialog-overlay"] { background: rgb(0 0 0 / .28) !important; }
-.dark [data-slot="dialog-overlay"] { background: rgb(0 0 0 / .5) !important; }
-[data-slot="command-dialog-content"], [data-slot="dialog-content"] {
-  border-radius: var(--cue-radius-lg) !important;
-  border-color: var(--cue-hair) !important;
-}
+/* コマンドパレットの検索欄 */
 [data-slot="command-dialog-content"] [cmdk-input-wrapper] {
   border-radius: var(--cue-radius-md) !important;
   border-color: var(--cue-hair) !important;
@@ -1161,26 +1131,43 @@ html.cue-no-hover-actions [data-native-chat-message-author="user"] > [data-nativ
 .cue-uv.warn { color: var(--cue-warn); }
 .cue-uv.bad { color: var(--cue-danger); }
 
+/* Runtime の使用量表示にも CUE のメーター設定を反映する。 */
+.cue-meter-format .uir-usage-list {
+  --uir-usage-gap: 6px;
+  --uir-usage-list-gap: 12px;
+  --uir-usage-width: 56px;
+  --uir-usage-track-display: block;
+  --uir-usage-punctuation: none;
+}
+.cue-meter-format .uir-usage-list .uir-usage-fill { opacity: .55; }
+.cue-meter-format .uir-usage-list .warn { color: var(--cue-warn); }
+.cue-meter-format .uir-usage-list .bad { color: var(--cue-danger); }
+.cue-meter-format .uir-usage-list :is(.warn, .bad) .uir-usage-fill { opacity: 1; }
+
 /* 設定の「使用量の表示形式」に置くボタン */
 .cue-fmt-btn { margin-right: 8px; white-space: nowrap; }
 .cue-fmt-btn:disabled { opacity: .55; cursor: default; }
 
 /* 会話の右クリックメニューと削除・リネームの確認（Orca のメニュー・ダイアログの見た目に寄せる） */
-/* 寸法は Orca のタブの右クリックメニュー（context-menu-content / item / separator、上の上書き後）と同じ:
-   面は内側 6・角丸 lg・細い線・float の影。項目は高さ 30・左右 10・13px（行の高さ 16）・角丸 sm・選択面は黒 8%（ダークは白 14%）。
-   アイコンは 14px・muted の色・線 1.5。区切り線は面の端から端まで、上下 6 */
-.cue-ctx { position: fixed; z-index: 2147483000; min-width: min(176px, calc(100vw - 8px)); max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow: auto; padding: 6px; border-radius: var(--cue-radius-lg); background: var(--popover, #fff); color: var(--popover-foreground, inherit); border: 1px solid var(--cue-hair); box-shadow: var(--cue-drop-float); }
-.cue-ctx-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--cue-h-row); padding: 5px 10px; border-radius: var(--cue-radius-sm); font-size: var(--cue-text-body); font-weight: 400; line-height: 16px; text-align: left; background: transparent; border: 0; cursor: default; color: inherit; user-select: none; transition: background-color var(--cue-ease); }
-.cue-ctx-item svg { width: 14px; height: 14px; flex: none; color: var(--muted-foreground, currentColor); stroke-width: 1.5; pointer-events: none; }
-.cue-ctx-item:hover, .cue-ctx-item:focus-visible { background: rgb(0 0 0 / .08); outline: none; }
-.dark .cue-ctx-item:hover, .dark .cue-ctx-item:focus-visible { background: rgb(255 255 255 / .14); }
+/* UI Runtime のメニューとダイアログの影を共有。 */
+.cue-ctx { position: fixed; z-index: 2147483000; min-width: min(176px, calc(100vw - 8px)); max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow: auto; padding: 6px; border-radius: var(--uir-menu-radius, 12px); background: var(--uir-menu-bg, var(--popover, #fff)); color: var(--uir-menu-fg, var(--popover-foreground, inherit)); border: 1px solid var(--uir-menu-border, var(--floating-border, var(--menu-border-default, var(--cue-hair)))); box-shadow: var(--uir-menu-shadow, var(--uir-menu-elevation)); }
+.cue-ctx-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 10px; border-radius: var(--uir-menu-item-radius, var(--radius-md, 8px)); font-size: var(--cue-text-body); font-weight: 400; line-height: 16px; text-align: left; background: transparent; border: 0; cursor: default; color: inherit; user-select: none; transition: background-color var(--cue-ease); }
+.cue-ctx-item svg { width: 15px; height: 15px; flex: none; color: var(--muted-foreground, currentColor); stroke-width: 1.5; pointer-events: none; }
+.cue-ctx-item:hover, .cue-ctx-item:focus-visible { background: var(--uir-menu-highlight, rgb(0 0 0 / .08)); outline: none; }
+.dark .cue-ctx-item:hover, .dark .cue-ctx-item:focus-visible { background: var(--uir-menu-highlight, rgb(255 255 255 / .14)); }
 .cue-ctx-danger { color: var(--cue-danger); }
 .cue-ctx-danger svg { color: currentColor; }
 .cue-ctx-danger:hover, .cue-ctx-danger:focus-visible { background: color-mix(in srgb, var(--cue-danger-solid) 10%, transparent); }
 .dark .cue-ctx-danger:hover, .dark .cue-ctx-danger:focus-visible { background: color-mix(in srgb, var(--cue-danger-solid) 20%, transparent); }
 .cue-ctx-sep { height: 1px; margin: 6px -6px; background: var(--cue-hair); }
-.cue-confirm { position: fixed; inset: 0; z-index: 2147483001; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / .28); }
-.cue-confirm-box { width: min(400px, calc(100vw - 32px)); padding: 20px; border-radius: var(--cue-radius-lg); background: var(--background, #fff); color: var(--foreground, inherit); border: 1px solid var(--cue-hair); box-shadow: var(--cue-drop-modal); }
+.cue-confirm { position: fixed; inset: 0; z-index: 2147483001; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / 55%); }
+.cue-confirm-box {
+  width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 1.5rem;
+  border-radius: var(--uir-dialog-radius, var(--radius, 10px));
+  background: var(--dialog-surface, var(--background)); color: var(--foreground);
+  border: 1px solid var(--floating-border, var(--floating-border-default, var(--cue-hair)));
+  box-shadow: var(--uir-dialog-shadow, var(--uir-dialog-elevation));
+}
 .cue-confirm-title { font-size: var(--cue-text-title); font-weight: 600; }
 .cue-confirm-name { margin-top: 8px; font-size: var(--cue-text-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cue-confirm-body { margin-top: 4px; font-size: var(--cue-text-body); opacity: .7; }

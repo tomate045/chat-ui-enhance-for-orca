@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const MODULE_VERSION = '2.0.1'
+const MODULE_VERSION = '2.1.0'
 // Orca installs workers under plugins/<registered key>/<content hash>/.
 // Git installs can use the repository owner instead of the manifest publisher.
 function registeredKey(root) {
@@ -79,7 +79,7 @@ export function publishModule(dir, srcDir = SRC_DIR) {
     loaderApi: 1,
     layer: 'theme',
     priority: 20,
-    requires: { 'ui-runtime': '^1.0.0' },
+    requires: { 'ui-runtime': '^1.4.0' },
     scripts: ['chat-ui-enhance.js'],
     styles: ['chat-ui-enhance.css'],
     rev: hash.digest('hex').slice(0, 16),

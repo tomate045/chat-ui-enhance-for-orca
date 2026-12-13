@@ -11,7 +11,7 @@
 //   8. Chat Prompt Suggest 連携（ゴーストテキスト提案・Tab 確定・設定画面の動的モデル選択）
 (() => {
   const __cueRun = (moduleContext) => {
-  const VERSION = '2026-12-12.3'
+  const VERSION = '2026-12-13.1'
 
   // 画面の body ができてから動かす（このファイルは <head> の中で読み込まれるため、最初は body がない）
   const whenReady = (fn) => (document.body ? fn() : document.addEventListener('DOMContentLoaded', fn, { once: true }))
@@ -602,7 +602,7 @@
   //      b) Orca の一覧が行だけの形 → その一覧の中
   //      c) Orca の一覧が無い（開いている会話が 0 件）→ 自前の一覧。開閉は直前の Orca の一覧の状態を引き継ぐ
   //    並びは最後に使った順。開いている会話（Orca の行）も同じ順に並べ替える（CSS の order）
-  const HIST_REV = 50
+  const HIST_REV = 51
   if (window.__cueHist?.rev !== HIST_REV) { whenReady(() => {
     const previousHistory = window.__cueHist
     previousHistory?.stop?.()
@@ -1422,20 +1422,9 @@
     }
 
     // ---- 右クリック →「この会話を削除」（Orca 自身の削除 agentSession.delete を呼ぶ）----
-    let menuReturnFocus = null
     let menuAnchorRow = null
-    const closeMenu = (restoreFocus = false) => {
-      document.querySelector('.cue-history-menu')?.remove()
-      if (menuAnchorRow) {
-        menuAnchorRow.classList.remove('cue-menu-open')
-        menuAnchorRow = null
-      }
-      if (restoreFocus && menuReturnFocus?.isConnected) {
-        if (menuReturnFocus.tabIndex < 0 && !menuReturnFocus.hasAttribute('tabindex')) menuReturnFocus.tabIndex = -1
-        menuReturnFocus.focus({ preventScroll: true })
-      }
-      menuReturnFocus = null
-    }
+    let contextHandle = null
+    const closeMenu = (restoreFocus = false) => contextHandle?.close(restoreFocus)
     // 削除対象をワークツリーの履歴から一意に特定する。
     const sessionOfRow = (row) => {
       const closed = row.closest('.cue-closed-row')
@@ -1676,18 +1665,6 @@
       } catch {}
       if (!unsubStore) scheduleFetch(200)
     }
-    const appendMenuGroups = (menu, groups) => {
-      for (const group of groups) {
-        if (!group.length) continue
-        if (menu.childElementCount) {
-          const sep = document.createElement('div')
-          sep.className = 'cue-ctx-sep'
-          sep.setAttribute('role', 'separator')
-          menu.appendChild(sep)
-        }
-        menu.append(...group)
-      }
-    }
     const showOwnMenu = (x, y, s, wid, openTabId, row, returnFocusEl = row) => {
       closeMenu()
       const m = document.createElement('div'); m.className = 'cue-ctx cue-history-menu'; m.setAttribute('role', 'menu')
@@ -1735,15 +1712,18 @@
       if (orca.deleteSession && s.hostId) {
         deleteItems.push(menuItem('cue-ctx-danger', TRASH, t('この会話を削除', 'Delete chat'), () => removeSession(s)))
       }
-      appendMenuGroups(m, [primaryActions, closeAndArchive, rename, deleteItems])
-      if (!m.childElementCount) return
-      menuReturnFocus = returnFocusEl
+      const groups = [primaryActions, closeAndArchive, rename, deleteItems]
+      if (!groups.some(group => group.length)) return
       menuAnchorRow = row || null
       menuAnchorRow?.classList.add('cue-menu-open')
-      document.body.appendChild(m)
-      m.style.left = Math.max(4, Math.min(x, innerWidth - m.offsetWidth - 4)) + 'px'
-      m.style.top = Math.max(4, Math.min(y, innerHeight - m.offsetHeight - 4)) + 'px'
-      m.querySelector('button')?.focus()
+      contextHandle = window.UIRuntime.ui.openContextMenu({
+        x, y, menu: m, groups, separatorClass: 'cue-ctx-sep', trigger: returnFocusEl,
+        onClose() {
+          contextHandle = null
+          menuAnchorRow?.classList.remove('cue-menu-open')
+          menuAnchorRow = null
+        },
+      })
     }
     const cancelContext = () => { closeMenu() }
     const onContext = (e) => {
@@ -1761,28 +1741,9 @@
       e.stopPropagation()
       showOwnMenu(e.clientX, e.clientY, s, wid, openTabId, row)
     }
-    const onDown = (e) => { if (!e.target.closest?.('.cue-ctx, .cue-row-menu')) cancelContext() }
     const onKey = (e) => {
-      if (!historyActive()) return
-      const menu = document.querySelector('.cue-history-menu')
-      if (!menu) {
-        if (e.key === 'Enter' || e.key === ' ') toggleDateDivider(e)
-        return
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault(); e.stopPropagation()
-        closeMenu(true)
-        return
-      }
-      if (!menu.contains(e.target)) return
-      if (e.key === 'Tab') { closeMenu(true); return }
-      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
-      e.preventDefault(); e.stopPropagation()
-      const items = [...menu.querySelectorAll('button:not(:disabled)')]
-      const index = items.indexOf(document.activeElement)
-      const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
-        : (index + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length
-      items[next]?.focus()
+      if (!historyActive() || contextHandle) return
+      if (e.key === 'Enter' || e.key === ' ') toggleDateDivider(e)
     }
     const onVisible = () => {
       if (!historyActive() || document.visibilityState !== 'visible') return
@@ -1791,10 +1752,8 @@
     }
     document.addEventListener('click', onClick, true)
     document.addEventListener('contextmenu', onContext, true)
-    document.addEventListener('mousedown', onDown, true)
     document.addEventListener('keydown', onKey, true)
     document.addEventListener('visibilitychange', onVisible)
-    window.addEventListener('blur', cancelContext)
 
     // ---- 更新のきっかけ ----
     const SIDEBAR = '[data-sidebar-projects-list]'
@@ -1924,14 +1883,13 @@
     }
     window.__cueHist = { rev: HIST_REV, orca, ready, diagnostics, expandWorktree, stop: () => {
       historyStopped = true
+      closeMenu()
       unsubHistPref()
       stopUpdates()
       document.removeEventListener('click', onClick, true)
       document.removeEventListener('contextmenu', onContext, true)
-      document.removeEventListener('mousedown', onDown, true)
       document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('visibilitychange', onVisible)
-      window.removeEventListener('blur', cancelContext)
     } }
   }) }
   // 8. 左カラムのセッション検索に SQLite の部分一致を加える。
@@ -3747,12 +3705,11 @@
   //    Orca の設定「使用量の表示形式」を、この処理用の印「«CUE»」付きの形式にしてある:
   //      «CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]
   //    印のある文字だけを読み取って作り直し、元の文字は CSS で隠す。印がなければ何もしない（Orca の表示のまま）
-  const USAGE_REV = 17
+  const USAGE_REV = 18
   if (window.__cueUsage?.rev !== USAGE_REV) { whenReady(() => {
     window.__cueUsage?.stop?.()
     document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
     const MARK = '«CUE»'
-    const level = (v) => (v >= 95 ? 'bad' : v >= 80 ? 'warn' : '')
     const parse = (text) => {
       if (!text.includes(MARK)) return []
       const out = []
@@ -3761,26 +3718,18 @@
       while ((m = re.exec(text))) out.push({ k: m[1], v: +m[2], t: (m[3] || '').replace(/\s+/g, '') })
       return out
     }
-    const usageRow = (w) => {
-      const span = (name, value) => {
-        const el = document.createElement('span')
-        el.className = name
-        if (value !== undefined) el.textContent = value
-        return el
-      }
-      const row = span('cue-u')
-      const track = span('cue-ut ' + level(w.v))
-      const fill = document.createElement('i')
-      fill.style.width = Math.min(100, w.v) + '%'
-      track.append(fill)
-      row.append(span('cue-uk', w.k), track, span('cue-uv ' + level(w.v), w.v + '%'))
-      if (w.t) row.append(span('cue-ur', w.t))
-      return row
-    }
+    const usageRow = w => window.UIRuntime.ui.usageChip({
+      label: w.k, percent: w.v, countdown: w.t,
+      classes: { chip: 'cue-u', label: 'cue-uk', track: 'cue-ut', value: 'cue-uv', time: 'cue-ur' },
+    })
     let stopped = false
     const apply = () => {
       if (stopped) return
-      if (!pref('enableUsageFormat')) {
+      const enabled = pref('enableUsageFormat')
+      const marked = enabled && [...document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')]
+        .some(src => src.textContent.includes(MARK))
+      document.documentElement.classList.toggle('cue-meter-format', marked)
+      if (!enabled) {
         document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
         document.querySelectorAll('.cue-usage-src').forEach((el) => el.classList.remove('cue-usage-src'))
         return
@@ -3836,6 +3785,7 @@
     const unsubUsagePref = onPrefChange(apply)
     window.__cueUsage = { rev: USAGE_REV, usageRow, stop: () => {
       stopped = true
+      document.documentElement.classList.remove('cue-meter-format')
       unsubUsagePref()
       observer.disconnect()
       document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
@@ -3976,7 +3926,7 @@
   }
   }
   const __cueStop = () => {
-    for (const name of ['__cuePrefs', '__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueNewChat']) {
+    for (const name of ['__cuePrefs', '__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueFmt', '__cueNewChat']) {
       try { window[name]?.stop?.() } catch {}
       delete window[name]
     }

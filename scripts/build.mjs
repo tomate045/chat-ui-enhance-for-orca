@@ -10,7 +10,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SRC_DIR = path.join(ROOT, 'src')
 const OUT_FILE = path.join(ROOT, 'assets', 'chat-ui-enhance.js')
 
-export const SCRIPT_VERSION = '2026-12-12.3'
+export const SCRIPT_VERSION = '2026-12-13.1'
 
 const MODULES = [
   'common.js',
@@ -52,7 +52,7 @@ export function renderBundle() {
   const footer = [
     '  }',
     '  const __cueStop = () => {',
-    "    for (const name of ['__cuePrefs', '__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueNewChat']) {",
+    "    for (const name of ['__cuePrefs', '__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueFmt', '__cueNewChat']) {",
     '      try { window[name]?.stop?.() } catch {}',
     '      delete window[name]',
     '    }',

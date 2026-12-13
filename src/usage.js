@@ -2,12 +2,11 @@
   //    Orca の設定「使用量の表示形式」を、この処理用の印「«CUE»」付きの形式にしてある:
   //      «CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]
   //    印のある文字だけを読み取って作り直し、元の文字は CSS で隠す。印がなければ何もしない（Orca の表示のまま）
-  const USAGE_REV = 17
+  const USAGE_REV = 18
   if (window.__cueUsage?.rev !== USAGE_REV) { whenReady(() => {
     window.__cueUsage?.stop?.()
     document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
     const MARK = '«CUE»'
-    const level = (v) => (v >= 95 ? 'bad' : v >= 80 ? 'warn' : '')
     const parse = (text) => {
       if (!text.includes(MARK)) return []
       const out = []
@@ -16,26 +15,18 @@
       while ((m = re.exec(text))) out.push({ k: m[1], v: +m[2], t: (m[3] || '').replace(/\s+/g, '') })
       return out
     }
-    const usageRow = (w) => {
-      const span = (name, value) => {
-        const el = document.createElement('span')
-        el.className = name
-        if (value !== undefined) el.textContent = value
-        return el
-      }
-      const row = span('cue-u')
-      const track = span('cue-ut ' + level(w.v))
-      const fill = document.createElement('i')
-      fill.style.width = Math.min(100, w.v) + '%'
-      track.append(fill)
-      row.append(span('cue-uk', w.k), track, span('cue-uv ' + level(w.v), w.v + '%'))
-      if (w.t) row.append(span('cue-ur', w.t))
-      return row
-    }
+    const usageRow = w => window.UIRuntime.ui.usageChip({
+      label: w.k, percent: w.v, countdown: w.t,
+      classes: { chip: 'cue-u', label: 'cue-uk', track: 'cue-ut', value: 'cue-uv', time: 'cue-ur' },
+    })
     let stopped = false
     const apply = () => {
       if (stopped) return
-      if (!pref('enableUsageFormat')) {
+      const enabled = pref('enableUsageFormat')
+      const marked = enabled && [...document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')]
+        .some(src => src.textContent.includes(MARK))
+      document.documentElement.classList.toggle('cue-meter-format', marked)
+      if (!enabled) {
         document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
         document.querySelectorAll('.cue-usage-src').forEach((el) => el.classList.remove('cue-usage-src'))
         return
@@ -91,6 +82,7 @@
     const unsubUsagePref = onPrefChange(apply)
     window.__cueUsage = { rev: USAGE_REV, usageRow, stop: () => {
       stopped = true
+      document.documentElement.classList.remove('cue-meter-format')
       unsubUsagePref()
       observer.disconnect()
       document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
