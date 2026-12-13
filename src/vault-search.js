@@ -119,9 +119,7 @@
       for (const pluginKey of candidates) {
         if (!current()) return
         try {
-          const reply = await plugins.invokeCommand({
-            pluginKey, commandId: 'search-cjk-sessions', args: { query, scopePaths, limit: 50 }, timeoutMs: 10000,
-          })
+          const reply = await window.UIRuntime.invoke(pluginKey, 'search-cjk-sessions', { query, scopePaths, limit: 50 }, 10000)
           // The plugin command bridge returns the handler's result.
           if (typeof reply?.ok === 'boolean' && Array.isArray(reply.hits)) {
             return reply.ok ? reply.hits.map((hit) => ({ ...hit, executionHostId: localHost, fromSqlite: true })) : null

@@ -178,7 +178,7 @@
         loadOr(/\/runtime-rpc-call-(?!queue-)[^/]+\.js$/, /\/client-[^/]+\.js$/),
         loadOr(/\/repo-removal-[^/]+\.js$/, /\/client-[^/]+\.js$/),
       ])
-      orca.store = pickStore(storeMods)
+      orca.store = workspaceStore() || pickStore(storeMods)
       orca.open = pickUnique(openMods, isHistoryOpener)
       adapter = resolveSessionAdapter(rpcMods, repoMods)
       Object.assign(orca, buildSessionOps(adapter))
@@ -223,7 +223,7 @@
         if (!key || expired || !isCurrent()) return
         const args = { op: 'list-worker-sessions' }
         return run ? plugins.runCommand(key, 'search-cjk-sessions', args)
-          : plugins.invokeCommand({ pluginKey: key, commandId: 'search-cjk-sessions', args, timeoutMs: 3000 })
+          : window.UIRuntime.invoke(key, 'search-cjk-sessions', args, 3000)
       }
       try {
         const result = await Promise.race([request(), new Promise((resolve) => { timer = setTimeout(resolve, 3000) })])

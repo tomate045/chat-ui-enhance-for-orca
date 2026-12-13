@@ -9,19 +9,12 @@
     return null
   }
   // Release input immediately. Only transient surfaces remain for the short visual exit.
-  const exitAnimation = el => {
-    if (!el.isConnected || !el.animate) return null
-    const style = getComputedStyle(el)
-    const duration = parseFloat(style.getPropertyValue('--cue-dur-quick'))
-    return duration > 0 ? el.animate([{ opacity: style.opacity }, { opacity: 0 }],
-      { duration, easing: 'ease-out', fill: 'forwards' }) : null
-  }
-  const dismiss = (el, after) => {
-    el.inert = true
-    const remove = () => { el.remove(); after?.() }
-    const animation = exitAnimation(el)
-    if (animation) animation.finished.then(remove, remove)
-    else remove()
+  const exitAnimation = el => window.UIRuntime.ui.exitAnimation(el, '--cue-dur-quick')
+  const dismiss = (el, after) => window.UIRuntime.ui.dismiss(el, after, '--cue-dur-quick')
+  const workspaceStore = () => {
+    const store = window.UIRuntime.orca.getStore()
+    const state = store?.getState?.()
+    return state && 'unifiedTabsByWorktree' in state && 'activeWorktreeId' in state ? store : null
   }
 
   const notify = (options) => window.__cue?.toast?.(options)
@@ -87,27 +80,8 @@
     } }
   }
 
-  const fiberPropsOf = (el, match, limit = 25) => {
-    if (!el) return null
-    const key = Object.keys(el).find((name) => name.startsWith('__reactFiber$'))
-    for (let fiber = key && el[key], i = 0; fiber && i < limit; fiber = fiber.return, i++) {
-      const props = fiber.memoizedProps
-      if (props && match(props)) return props
-    }
-    return null
-  }
-
-  const uiLang = () => {
-    const raw = window.__cueHist?.orca?.store?.getState?.()?.settings?.uiLanguage
-      || document.documentElement?.lang || ''
-    const code = String(raw).trim().toLowerCase()
-    if (code && code !== 'auto' && code !== 'system' && code !== 'default') {
-      return /(?:^|[/:-])ja(?:[-_]|$)/.test(code) ? 'ja' : 'en'
-    }
-    if (typeof location !== 'undefined' && (/^(?:about:blank|https:\/\/(?:test\.invalid|orca\.local)(?:\/|$))/.test(location.href))) return 'ja'
-    const nav = String(typeof navigator !== 'undefined' ? navigator.language || '' : '').toLowerCase()
-    return !nav || nav.startsWith('ja') ? 'ja' : 'en'
-  }
+  const fiberPropsOf = (el, match, maxDepth = 25) => window.UIRuntime.orca.findReactProps(el, match, { maxDepth })
+  const uiLang = () => window.UIRuntime.i18n.isJa(window.__cueHist?.orca?.store?.getState?.()?.settings?.uiLanguage) ? 'ja' : 'en'
   const t = (ja, en) => (uiLang() === 'ja' ? ja : en)
 
   const isProjectWorktreeBlocked = (repoId) => Boolean(repoId &&

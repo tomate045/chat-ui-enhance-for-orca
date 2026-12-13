@@ -6,12 +6,11 @@
 //   3. 自分のメッセージを書き換えてやり直す鉛筆ボタン（送信した時点で巻き戻しを確定する。Claude・Codex のみ）
 //   4. 左の一覧に、閉じた会話・ホバークイック操作・会話専用メニューを並べる
 //   5. 下の使用量表示を、ラベル・メーター・%・残り時間の形に整える
-//   6. 設定の「使用量の表示形式」に、5. 用の書式を入れるボタンを置く
 //   7. 起動直後に使用量を 1 回取り直す（Orca が起動時に Codex の使用量を取り損ねるため）
 //   8. Chat Prompt Suggest 連携（ゴーストテキスト提案・Tab 確定・設定画面の動的モデル選択）
 (() => {
   const __cueRun = (moduleContext) => {
-  const VERSION = '2026-12-13.6'
+  const VERSION = '2026-12-14.1'
 
   // 画面の body ができてから動かす（このファイルは <head> の中で読み込まれるため、最初は body がない）
   const whenReady = (fn) => (document.body ? fn() : document.addEventListener('DOMContentLoaded', fn, { once: true }))
@@ -26,19 +25,12 @@
     return null
   }
   // Release input immediately. Only transient surfaces remain for the short visual exit.
-  const exitAnimation = el => {
-    if (!el.isConnected || !el.animate) return null
-    const style = getComputedStyle(el)
-    const duration = parseFloat(style.getPropertyValue('--cue-dur-quick'))
-    return duration > 0 ? el.animate([{ opacity: style.opacity }, { opacity: 0 }],
-      { duration, easing: 'ease-out', fill: 'forwards' }) : null
-  }
-  const dismiss = (el, after) => {
-    el.inert = true
-    const remove = () => { el.remove(); after?.() }
-    const animation = exitAnimation(el)
-    if (animation) animation.finished.then(remove, remove)
-    else remove()
+  const exitAnimation = el => window.UIRuntime.ui.exitAnimation(el, '--cue-dur-quick')
+  const dismiss = (el, after) => window.UIRuntime.ui.dismiss(el, after, '--cue-dur-quick')
+  const workspaceStore = () => {
+    const store = window.UIRuntime.orca.getStore()
+    const state = store?.getState?.()
+    return state && 'unifiedTabsByWorktree' in state && 'activeWorktreeId' in state ? store : null
   }
 
   const notify = (options) => window.__cue?.toast?.(options)
@@ -104,27 +96,8 @@
     } }
   }
 
-  const fiberPropsOf = (el, match, limit = 25) => {
-    if (!el) return null
-    const key = Object.keys(el).find((name) => name.startsWith('__reactFiber$'))
-    for (let fiber = key && el[key], i = 0; fiber && i < limit; fiber = fiber.return, i++) {
-      const props = fiber.memoizedProps
-      if (props && match(props)) return props
-    }
-    return null
-  }
-
-  const uiLang = () => {
-    const raw = window.__cueHist?.orca?.store?.getState?.()?.settings?.uiLanguage
-      || document.documentElement?.lang || ''
-    const code = String(raw).trim().toLowerCase()
-    if (code && code !== 'auto' && code !== 'system' && code !== 'default') {
-      return /(?:^|[/:-])ja(?:[-_]|$)/.test(code) ? 'ja' : 'en'
-    }
-    if (typeof location !== 'undefined' && (/^(?:about:blank|https:\/\/(?:test\.invalid|orca\.local)(?:\/|$))/.test(location.href))) return 'ja'
-    const nav = String(typeof navigator !== 'undefined' ? navigator.language || '' : '').toLowerCase()
-    return !nav || nav.startsWith('ja') ? 'ja' : 'en'
-  }
+  const fiberPropsOf = (el, match, maxDepth = 25) => window.UIRuntime.orca.findReactProps(el, match, { maxDepth })
+  const uiLang = () => window.UIRuntime.i18n.isJa(window.__cueHist?.orca?.store?.getState?.()?.settings?.uiLanguage) ? 'ja' : 'en'
   const t = (ja, en) => (uiLang() === 'ja' ? ja : en)
 
   const isProjectWorktreeBlocked = (repoId) => Boolean(repoId &&
@@ -226,7 +199,7 @@
     return { byRepo, byWorktree }
   }
   // 0. プラグイン設定の同期（取得できない環境では各設定の既定値を使う）
-  const PREFS_REV = 10
+  const PREFS_REV = 11
   if (window.__cuePrefs?.rev !== PREFS_REV) {
     if (window.__cuePrefs) {
       window.__cuePrefs.stop?.()
@@ -280,13 +253,12 @@
       }
       return null
     }
-    const readSettings = async (getter) => {
+    const readSettings = async () => {
       const discovered = await resolvePluginKey()
       const candidates = discovered ? [discovered] : FALLBACK_KEYS
       for (const pluginKey of candidates) {
         try {
-          const res = await getter({ pluginKey })
-          const raw = res?.values
+          const raw = await window.UIRuntime.settings.get(pluginKey)
           if (raw && typeof raw === 'object') {
             if (!resolvedPluginKey && (Object.keys(raw).length > 0 || pluginKey === candidates[candidates.length - 1])) {
               resolvedPluginKey = pluginKey
@@ -301,9 +273,8 @@
     }
     const syncPrefs = () => {
       if (pendingSync) return pendingSync
-      const getter = window.api?.plugins?.getSettings
-      if (prefsStopped || typeof getter !== 'function') return
-      pendingSync = readSettings(getter).then((raw) => {
+      if (prefsStopped) return
+      pendingSync = readSettings().then((raw) => {
         if (prefsStopped || !raw || typeof raw !== 'object') return
         let changed = false
         for (const key of Object.keys(DEFAULTS)) {
@@ -324,9 +295,7 @@
       pendingExceptions = Promise.resolve().then(async () => {
         const pluginKey = resolvedPluginKey || await resolvePluginKey()
         if (!pluginKey || prefsStopped) return
-        const reply = await plugins.invokeCommand({
-          pluginKey, commandId: 'search-cjk-sessions', args: { op: 'worktree-policy' }, timeoutMs: 1500,
-        })
+        const reply = await window.UIRuntime.invoke(pluginKey, 'search-cjk-sessions', { op: 'worktree-policy' }, 1500)
         if (prefsStopped || !Array.isArray(reply?.blocked) || !Array.isArray(reply?.allowed)) return
         const next = { blocked: new Set(reply.blocked), allowed: new Set(reply.allowed) }
         if (Object.keys(next).some((key) => next[key].size !== exceptions[key].size ||
@@ -337,17 +306,7 @@
       }).catch(() => {}).finally(() => { pendingExceptions = null })
       return pendingExceptions
     }
-    const onFocus = () => { void syncPrefs(); void syncExceptions() }
-    const onVisible = () => { if (document.visibilityState === 'visible') onFocus() }
-    window.addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', onVisible)
-    // 設定画面を開いている間だけ短周期で同期し、普段のチャット中は IPC を叩かない
-    const settingsTimer = setInterval(() => {
-      if (document.visibilityState === 'visible' && document.querySelector('.settings-view-shell')) {
-        void syncPrefs()
-        void syncExceptions()
-      }
-    }, 1200)
+    const unsubscribe = window.UIRuntime.settings.onRefresh(() => { void syncPrefs(); void syncExceptions() })
     applyRootFlags()
     const initialPrefs = syncPrefs()
     const initialExceptions = Promise.resolve(initialPrefs).then(syncExceptions)
@@ -364,9 +323,7 @@
       onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
       stop: () => {
         prefsStopped = true
-        clearInterval(settingsTimer)
-        window.removeEventListener('focus', onFocus)
-        document.removeEventListener('visibilitychange', onVisible)
+        unsubscribe()
         listeners.clear()
         document.documentElement?.classList.remove('cue-no-hover-actions', 'cue-no-worktree')
       },
@@ -798,7 +755,7 @@
         loadOr(/\/runtime-rpc-call-(?!queue-)[^/]+\.js$/, /\/client-[^/]+\.js$/),
         loadOr(/\/repo-removal-[^/]+\.js$/, /\/client-[^/]+\.js$/),
       ])
-      orca.store = pickStore(storeMods)
+      orca.store = workspaceStore() || pickStore(storeMods)
       orca.open = pickUnique(openMods, isHistoryOpener)
       adapter = resolveSessionAdapter(rpcMods, repoMods)
       Object.assign(orca, buildSessionOps(adapter))
@@ -843,7 +800,7 @@
         if (!key || expired || !isCurrent()) return
         const args = { op: 'list-worker-sessions' }
         return run ? plugins.runCommand(key, 'search-cjk-sessions', args)
-          : plugins.invokeCommand({ pluginKey: key, commandId: 'search-cjk-sessions', args, timeoutMs: 3000 })
+          : window.UIRuntime.invoke(key, 'search-cjk-sessions', args, 3000)
       }
       try {
         const result = await Promise.race([request(), new Promise((resolve) => { timer = setTimeout(resolve, 3000) })])
@@ -2059,9 +2016,7 @@
       for (const pluginKey of candidates) {
         if (!current()) return
         try {
-          const reply = await plugins.invokeCommand({
-            pluginKey, commandId: 'search-cjk-sessions', args: { query, scopePaths, limit: 50 }, timeoutMs: 10000,
-          })
+          const reply = await window.UIRuntime.invoke(pluginKey, 'search-cjk-sessions', { query, scopePaths, limit: 50 }, 10000)
           // The plugin command bridge returns the handler's result.
           if (typeof reply?.ok === 'boolean' && Array.isArray(reply.hits)) {
             return reply.ok ? reply.hits.map((hit) => ({ ...hit, executionHostId: localHost, fromSqlite: true })) : null
@@ -2645,7 +2600,7 @@
       const statusExports = exportsOf(statusMods)
       const catalogExports = exportsOf(catalogMods)
 
-      const store = pickUnique(storeExports, (value) =>
+      const store = workspaceStore() || pickUnique(storeExports, (value) =>
         typeof value?.subscribe === 'function' && typeof value?.getState === 'function' &&
         'activeWorktreeId' in value.getState() && 'unifiedTabsByWorktree' in value.getState())
       // launch-agent-in-new-tab-*.js in modulepreload exports launchAgentInNewTabWithOutcome under a minified name.
@@ -3752,11 +3707,8 @@
     if (prefsReady) void Promise.resolve(prefsReady).then(applyPref, applyPref)
     else applyPref()
   }) }
-  // 5. 下の使用量表示を見やすくする（ラベル・細いメーター・%・残り時間）。クリック時のメニューなどは Orca のまま
-  //    Orca の設定「使用量の表示形式」を、この処理用の印「«CUE»」付きの形式にしてある:
-  //      «CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]
-  //    印のある文字だけを読み取って作り直し、元の文字は CSS で隠す。印がなければ何もしない（Orca の表示のまま）
-  const USAGE_REV = 19
+  // Runtime reads native usage windows. Old marked templates remain readable.
+  const USAGE_REV = 20
   if (window.__cueUsage?.rev !== USAGE_REV) { whenReady(() => {
     window.__cueUsage?.stop?.()
     document.querySelectorAll('.cue-usage, .cue-usage-plain').forEach((el) => el.remove())
@@ -3770,14 +3722,56 @@
       return out
     }
     const usageRow = w => window.UIRuntime.ui.usageChip({
-      label: w.k, percent: w.v, countdown: w.t,
+      label: w.k, percent: w.v, usedPercent: w.used, countdown: w.t,
       classes: { chip: 'cue-u', label: 'cue-uk', track: 'cue-ut', value: 'cue-uv', time: 'cue-ur' },
     })
+    const nativeRows = new Map()
+    const clearRow = (host, row) => {
+      row.mine.remove()
+      row.sources.forEach(el => el.classList.remove('cue-usage-src'))
+      nativeRows.delete(host)
+    }
+    const syncNative = enabled => {
+      const ui = window.UIRuntime?.ui
+      const active = new Set()
+      const labels = { session: '5h', weekly: uiLang() === 'ja' ? '週' : '7d',
+        fableWeekly: 'Fable', monthly: uiLang() === 'ja' ? '30日' : '30d' }
+      if (enabled && ui?.readUsageRows) for (const trigger of document.querySelectorAll('[data-usage-trigger]')) {
+        for (const { host, sources, windows } of ui.readUsageRows(trigger)) {
+          const items = windows.map(w => ({ k: Object.hasOwn(labels, w.key) ? labels[w.key] : w.key, v: w.percent,
+            used: w.usedPercent, t: ui.formatResetCountdown(w.resetAt) }))
+          let row = nativeRows.get(host)
+          if (row && (row.mine.previousElementSibling !== sources.at(-1) ||
+              row.sources.length !== sources.length || sources.some((el,i) => el !== row.sources[i]))) {
+            clearRow(host, row)
+            row = null
+          }
+          if (!row) {
+            const mine = document.createElement('span')
+            mine.className = 'cue-usage'
+            mine.dataset.uirReplacement = ''
+            sources.at(-1).after(mine)
+            row = { mine, sources }
+            nativeRows.set(host, row)
+          }
+          const signature = JSON.stringify(items)
+          if (row.signature !== signature) {
+            row.mine.replaceChildren(...items.map(usageRow))
+            row.signature = signature
+          }
+          sources.forEach(el => el.classList.add('cue-usage-src'))
+          active.add(host)
+        }
+      }
+      for (const [host,row] of nativeRows) if (!active.has(host)) clearRow(host,row)
+      return active
+    }
     let stopped = false
     const apply = () => {
       if (stopped) return
       const enabled = pref('enableUsageFormat')
-      const marked = enabled && [...document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')]
+      const active = syncNative(enabled)
+      const marked = active.size > 0 || enabled && [...document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')]
         .some(src => src.textContent.includes(MARK))
       document.documentElement.classList.toggle('cue-meter-format', marked)
       // 元の文字と整形済みの表示は同じ親を持つため、可視性の読み取りを共有する。
@@ -3792,10 +3786,13 @@
       }
       // 元の文字が入れ替わったあとに残った表示を片付ける（作り直した表示は、元の文字のすぐ後ろにだけ置く）
       for (const el of document.querySelectorAll('.cue-usage, .cue-usage-plain')) {
+        if (el.hasAttribute("data-uir-replacement")) continue
+        if (active.has(el.parentElement)) { el.remove(); continue }
         const src = el.previousElementSibling
         if (!src || !src.matches('span.whitespace-pre.tabular-nums') || !src.textContent.includes(MARK) || !shown(el)) el.remove()
       }
       for (const src of document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')) {
+        if (active.has(src.parentElement)) continue
         if (!src.textContent.includes(MARK)) { src.classList.remove('cue-usage-src'); continue }
         if (!shown(src)) continue // Orca が隠している版（幅が足りないとき用の短い版など）は扱わない
         const items = parse(src.textContent)
@@ -3835,77 +3832,17 @@
       { childList: true, subtree: true, characterData: true },
       (records) => { if (affectsSelector(records, '[data-usage-trigger], .cue-usage, .cue-usage-plain')) schedule() }, schedule)
     apply()
+    const timer = setInterval(schedule, 30000)
     const unsubUsagePref = onPrefChange(apply)
     window.__cueUsage = { rev: USAGE_REV, usageRow, stop: () => {
       stopped = true
+      clearInterval(timer)
+      syncNative(false)
       document.documentElement.classList.remove('cue-meter-format')
       unsubUsagePref()
       observer.disconnect()
       document.querySelectorAll('.cue-usage, .cue-usage-plain').forEach((el) => el.remove())
       document.querySelectorAll('.cue-usage-src').forEach((el) => el.classList.remove('cue-usage-src'))
-    } }
-  }) }
-  // 6. 設定画面の「使用量の表示形式」の横に「Chat UI Enhance の表示にする」ボタンを置く
-  //    押すと、5. が読み取る印付きの書式を設定欄に入れる（元に戻すときは Orca の「リセット」）
-  const FMT_REV = 7
-  if (window.__cueFmt?.rev !== FMT_REV) { whenReady(() => {
-    window.__cueFmt?.stop?.()
-    document.querySelectorAll('.cue-fmt-btn').forEach((el) => el.remove())
-    const TEMPLATE_JA = '«CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]'
-    const TEMPLATE_EN = '«CUE»[ 5h={5h}][@({5h.reset})][ 7d={7d}][@({7d.reset})][ Fable={fable}][ 30d={30d}]'
-    const currentTemplate = () => (uiLang() === 'ja' ? TEMPLATE_JA : TEMPLATE_EN)
-    const setValue = (input, v) => {
-      const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
-      Object.getOwnPropertyDescriptor(proto, 'value').set.call(input, v)
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      input.dispatchEvent(new Event('change', { bubbles: true }))
-      input.focus(); input.blur()
-    }
-    let stopped = false
-    const decorate = () => {
-      if (stopped) return
-      const isUsageTitle = (text) => /^(?:使用量の表示形式|Usage(?:\s+display)?\s+format)$/i.test((text || '').trim())
-      const title = [...document.querySelectorAll('[data-settings-row] :is(div, span, h3, h4, label, p), [data-settings-search-title]')]
-        .find((e) => isUsageTitle(e.getAttribute('data-settings-search-title')) || (e.children.length === 0 && isUsageTitle(e.textContent)))
-      const placeholderInput = !title ? document.querySelector('[data-settings-row] :is(input, textarea)[placeholder*="{5h}"]') : null
-      const box = (title || placeholderInput)?.closest('[data-settings-row], [data-settings-search-title]')
-      const input = placeholderInput || (box && box.querySelector('input, textarea'))
-      if (!box || !input) return
-      const reset = [...box.querySelectorAll('button')].find((b) => /^(?:リセット|Reset)$/i.test(b.textContent.trim()))
-      let btn = box.querySelector('.cue-fmt-btn')
-      if (!btn) {
-        btn = document.createElement('button')
-        btn.type = 'button'
-        btn.className = 'cue-fmt-btn ' + (reset ? reset.className : '')
-        btn.addEventListener('click', () => { setValue(input, currentTemplate()); decorate() })
-        if (reset) reset.before(btn); else input.parentElement.after(btn)
-      }
-      const val = input.value.trim()
-      const on = val === TEMPLATE_JA || val === TEMPLATE_EN
-      const label = on
-        ? t('Chat UI Enhance の表示を使用中', 'Using Chat UI Enhance format')
-        : t('Chat UI Enhance の表示にする', 'Use Chat UI Enhance format')
-      if (btn.textContent !== label) btn.textContent = label
-      btn.disabled = on
-    }
-    let pend = false
-    const settingsSelector = '.settings-view-shell, [data-settings-row], [data-settings-search-title]'
-    const mo = new MutationObserver((records) => {
-      if (pend) return
-      const relevant = records.filter(({ target }) => !isLiveOutput(target))
-      if (!affectsSelector(relevant, settingsSelector) || !document.querySelector(settingsSelector)) return
-      pend = true
-      requestAnimationFrame(() => { pend = false; decorate() })
-    })
-    mo.observe(document.body, { childList: true, subtree: true })
-    const onInput = (e) => { if (e.target.closest?.('[data-settings-row]')) decorate() }
-    document.addEventListener('input', onInput, true)
-    decorate()
-    window.__cueFmt = { rev: FMT_REV, stop: () => {
-      stopped = true
-      mo.disconnect()
-      document.removeEventListener('input', onInput, true)
-      document.querySelectorAll('.cue-fmt-btn').forEach((el) => el.remove())
     } }
   }) }
   // 7. 起動直後に使用量を 1 回取り直す
@@ -3928,43 +3865,11 @@
     if (document.hasFocus()) run(); else window.addEventListener('focus', run)
   }
 
-  // 画面の中に出すお知らせ（右下）。既存 window.__cue.toast があれば再利用し、なければ CUE 標準トーストを描画する
-  const prevCue = window.__cue
-  const defaultToast = ({ title, body, actions = [], key, compact = false, autoCloseMs = 0 }) => {
-    if (key && document.querySelector(`.cue-toast[data-key="${key}"]`)) return
-    let stack = document.querySelector('.cue-toasts')
-    if (!stack) { stack = document.createElement('div'); stack.className = 'cue-toasts'; document.body.appendChild(stack) }
-    const el = document.createElement('div')
-    el.className = compact ? 'cue-toast cue-toast-compact' : 'cue-toast'
-    el.setAttribute('role', 'status')
-    if (key) el.dataset.key = key
-    let timer = null
-    const close = () => {
-      if (timer) { clearTimeout(timer); timer = null }
-      dismiss(el, () => { if (!stack.firstElementChild) stack.remove() })
-    }
-    const h = document.createElement('div'); h.className = 'cue-toast-title'; h.textContent = title; el.appendChild(h)
-    if (body) { const b = document.createElement('div'); b.className = 'cue-toast-body'; b.textContent = body; el.appendChild(b) }
-    if (!compact || actions.length > 0) {
-      const row = document.createElement('div'); row.className = 'cue-toast-actions'
-      for (const a of [{ label: t('閉じる', 'Close') }, ...actions]) {
-        const btn = document.createElement('button')
-        btn.type = 'button'; btn.textContent = a.label
-        if (a.primary) btn.dataset.primary = ''
-        btn.onclick = async () => {
-          btn.disabled = true
-          try { await a.run?.(); close() }
-          catch { btn.disabled = false }
-        }
-        row.appendChild(btn)
-      }
-      el.appendChild(row)
-    }
-    stack.appendChild(el)
-    if (autoCloseMs > 0) timer = setTimeout(close, autoCloseMs)
-  }
-
-  const toast = typeof prevCue?.toast === 'function' ? prevCue.toast : defaultToast
+  const toast = window.__cue?.toast || (({ actions = [], autoCloseMs = 0, ...opts }) => window.UIRuntime.ui.toast({
+    ...opts, autoCloseMs, classPrefix: 'cue', closeLabel: t('閉じる', 'Close'),
+    exitVariable: '--cue-dur-quick', dedupe: true,
+    actions: actions.map(({ run, ...action }) => ({ ...action, onClick: run })),
+  }))
 
   window.__cue = {
     version: VERSION,
@@ -3978,7 +3883,7 @@
   }
   }
   const __cueStop = () => {
-    for (const name of ['__cuePrefs', '__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueFmt', '__cueNewChat']) {
+    for (const name of ['__cuePrefs', '__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueNewChat']) {
       try { window[name]?.stop?.() } catch {}
       delete window[name]
     }

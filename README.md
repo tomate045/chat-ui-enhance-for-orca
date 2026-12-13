@@ -15,12 +15,14 @@ Windows 版 Orca（1.4.274+）の左サイドバーとチャット画面を使�
 
 ※ 各機能はプラグイン設定で個別に切り替えできます。日本語・英語 UI に対応（画面内 UI・通知は Orca の言語設定に自動追従、設定ラベルは日本語）。
 
+UI Runtime の readUsageRows 対応版では、標準の使用量表示からメーターを自動生成します。従来の «CUE» 書式も利用できます。
+
 ## 前提プラグイン（v2.0.0 以降）
 
 v2.0.0 から、複数 UI プラグインの競合を防ぐため以下の 2 つの基盤プラグインを前提としています。先にこの 2 つをインストール・有効化してください。
 
 1. [UI Module Loader for Orca](https://github.com/tomate045/ui-module-loader-for-orca)
-2. [UI Runtime for Orca](https://github.com/tomate045/ui-runtime-for-orca) 1.4.0 以上（1.x）
+2. [UI Runtime for Orca](https://github.com/tomate045/ui-runtime-for-orca) 1.5.0 以上（1.x）
 
 ## インストール
 

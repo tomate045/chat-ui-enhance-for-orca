@@ -1,5 +1,5 @@
   // 0. プラグイン設定の同期（取得できない環境では各設定の既定値を使う）
-  const PREFS_REV = 10
+  const PREFS_REV = 11
   if (window.__cuePrefs?.rev !== PREFS_REV) {
     if (window.__cuePrefs) {
       window.__cuePrefs.stop?.()
@@ -53,13 +53,12 @@
       }
       return null
     }
-    const readSettings = async (getter) => {
+    const readSettings = async () => {
       const discovered = await resolvePluginKey()
       const candidates = discovered ? [discovered] : FALLBACK_KEYS
       for (const pluginKey of candidates) {
         try {
-          const res = await getter({ pluginKey })
-          const raw = res?.values
+          const raw = await window.UIRuntime.settings.get(pluginKey)
           if (raw && typeof raw === 'object') {
             if (!resolvedPluginKey && (Object.keys(raw).length > 0 || pluginKey === candidates[candidates.length - 1])) {
               resolvedPluginKey = pluginKey
@@ -74,9 +73,8 @@
     }
     const syncPrefs = () => {
       if (pendingSync) return pendingSync
-      const getter = window.api?.plugins?.getSettings
-      if (prefsStopped || typeof getter !== 'function') return
-      pendingSync = readSettings(getter).then((raw) => {
+      if (prefsStopped) return
+      pendingSync = readSettings().then((raw) => {
         if (prefsStopped || !raw || typeof raw !== 'object') return
         let changed = false
         for (const key of Object.keys(DEFAULTS)) {
@@ -97,9 +95,7 @@
       pendingExceptions = Promise.resolve().then(async () => {
         const pluginKey = resolvedPluginKey || await resolvePluginKey()
         if (!pluginKey || prefsStopped) return
-        const reply = await plugins.invokeCommand({
-          pluginKey, commandId: 'search-cjk-sessions', args: { op: 'worktree-policy' }, timeoutMs: 1500,
-        })
+        const reply = await window.UIRuntime.invoke(pluginKey, 'search-cjk-sessions', { op: 'worktree-policy' }, 1500)
         if (prefsStopped || !Array.isArray(reply?.blocked) || !Array.isArray(reply?.allowed)) return
         const next = { blocked: new Set(reply.blocked), allowed: new Set(reply.allowed) }
         if (Object.keys(next).some((key) => next[key].size !== exceptions[key].size ||
@@ -110,17 +106,7 @@
       }).catch(() => {}).finally(() => { pendingExceptions = null })
       return pendingExceptions
     }
-    const onFocus = () => { void syncPrefs(); void syncExceptions() }
-    const onVisible = () => { if (document.visibilityState === 'visible') onFocus() }
-    window.addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', onVisible)
-    // 設定画面を開いている間だけ短周期で同期し、普段のチャット中は IPC を叩かない
-    const settingsTimer = setInterval(() => {
-      if (document.visibilityState === 'visible' && document.querySelector('.settings-view-shell')) {
-        void syncPrefs()
-        void syncExceptions()
-      }
-    }, 1200)
+    const unsubscribe = window.UIRuntime.settings.onRefresh(() => { void syncPrefs(); void syncExceptions() })
     applyRootFlags()
     const initialPrefs = syncPrefs()
     const initialExceptions = Promise.resolve(initialPrefs).then(syncExceptions)
@@ -137,9 +123,7 @@
       onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
       stop: () => {
         prefsStopped = true
-        clearInterval(settingsTimer)
-        window.removeEventListener('focus', onFocus)
-        document.removeEventListener('visibilitychange', onVisible)
+        unsubscribe()
         listeners.clear()
         document.documentElement?.classList.remove('cue-no-hover-actions', 'cue-no-worktree')
       },

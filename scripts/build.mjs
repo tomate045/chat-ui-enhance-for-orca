@@ -10,7 +10,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SRC_DIR = path.join(ROOT, 'src')
 const OUT_FILE = path.join(ROOT, 'assets', 'chat-ui-enhance.js')
 
-export const SCRIPT_VERSION = '2026-12-13.6'
+export const SCRIPT_VERSION = '2026-12-14.1'
 
 const MODULES = [
   'common.js',
@@ -33,7 +33,6 @@ export function renderBundle() {
     '//   3. 自分のメッセージを書き換えてやり直す鉛筆ボタン（送信した時点で巻き戻しを確定する。Claude・Codex のみ）',
     '//   4. 左の一覧に、閉じた会話・ホバークイック操作・会話専用メニューを並べる',
     '//   5. 下の使用量表示を、ラベル・メーター・%・残り時間の形に整える',
-    '//   6. 設定の「使用量の表示形式」に、5. 用の書式を入れるボタンを置く',
     '//   7. 起動直後に使用量を 1 回取り直す（Orca が起動時に Codex の使用量を取り損ねるため）',
     '//   8. Chat Prompt Suggest 連携（ゴーストテキスト提案・Tab 確定・設定画面の動的モデル選択）',
     '(() => {\n  const __cueRun = (moduleContext) => {',
@@ -52,7 +51,7 @@ export function renderBundle() {
   const footer = [
     '  }',
     '  const __cueStop = () => {',
-    "    for (const name of ['__cuePrefs', '__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueFmt', '__cueNewChat']) {",
+    "    for (const name of ['__cuePrefs', '__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueNewChat']) {",
     '      try { window[name]?.stop?.() } catch {}',
     '      delete window[name]',
     '    }',

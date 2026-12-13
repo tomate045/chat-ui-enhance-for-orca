@@ -1,8 +1,5 @@
-  // 5. 下の使用量表示を見やすくする（ラベル・細いメーター・%・残り時間）。クリック時のメニューなどは Orca のまま
-  //    Orca の設定「使用量の表示形式」を、この処理用の印「«CUE»」付きの形式にしてある:
-  //      «CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]
-  //    印のある文字だけを読み取って作り直し、元の文字は CSS で隠す。印がなければ何もしない（Orca の表示のまま）
-  const USAGE_REV = 19
+  // Runtime reads native usage windows. Old marked templates remain readable.
+  const USAGE_REV = 20
   if (window.__cueUsage?.rev !== USAGE_REV) { whenReady(() => {
     window.__cueUsage?.stop?.()
     document.querySelectorAll('.cue-usage, .cue-usage-plain').forEach((el) => el.remove())
@@ -16,14 +13,56 @@
       return out
     }
     const usageRow = w => window.UIRuntime.ui.usageChip({
-      label: w.k, percent: w.v, countdown: w.t,
+      label: w.k, percent: w.v, usedPercent: w.used, countdown: w.t,
       classes: { chip: 'cue-u', label: 'cue-uk', track: 'cue-ut', value: 'cue-uv', time: 'cue-ur' },
     })
+    const nativeRows = new Map()
+    const clearRow = (host, row) => {
+      row.mine.remove()
+      row.sources.forEach(el => el.classList.remove('cue-usage-src'))
+      nativeRows.delete(host)
+    }
+    const syncNative = enabled => {
+      const ui = window.UIRuntime?.ui
+      const active = new Set()
+      const labels = { session: '5h', weekly: uiLang() === 'ja' ? '週' : '7d',
+        fableWeekly: 'Fable', monthly: uiLang() === 'ja' ? '30日' : '30d' }
+      if (enabled && ui?.readUsageRows) for (const trigger of document.querySelectorAll('[data-usage-trigger]')) {
+        for (const { host, sources, windows } of ui.readUsageRows(trigger)) {
+          const items = windows.map(w => ({ k: Object.hasOwn(labels, w.key) ? labels[w.key] : w.key, v: w.percent,
+            used: w.usedPercent, t: ui.formatResetCountdown(w.resetAt) }))
+          let row = nativeRows.get(host)
+          if (row && (row.mine.previousElementSibling !== sources.at(-1) ||
+              row.sources.length !== sources.length || sources.some((el,i) => el !== row.sources[i]))) {
+            clearRow(host, row)
+            row = null
+          }
+          if (!row) {
+            const mine = document.createElement('span')
+            mine.className = 'cue-usage'
+            mine.dataset.uirReplacement = ''
+            sources.at(-1).after(mine)
+            row = { mine, sources }
+            nativeRows.set(host, row)
+          }
+          const signature = JSON.stringify(items)
+          if (row.signature !== signature) {
+            row.mine.replaceChildren(...items.map(usageRow))
+            row.signature = signature
+          }
+          sources.forEach(el => el.classList.add('cue-usage-src'))
+          active.add(host)
+        }
+      }
+      for (const [host,row] of nativeRows) if (!active.has(host)) clearRow(host,row)
+      return active
+    }
     let stopped = false
     const apply = () => {
       if (stopped) return
       const enabled = pref('enableUsageFormat')
-      const marked = enabled && [...document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')]
+      const active = syncNative(enabled)
+      const marked = active.size > 0 || enabled && [...document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')]
         .some(src => src.textContent.includes(MARK))
       document.documentElement.classList.toggle('cue-meter-format', marked)
       // 元の文字と整形済みの表示は同じ親を持つため、可視性の読み取りを共有する。
@@ -38,10 +77,13 @@
       }
       // 元の文字が入れ替わったあとに残った表示を片付ける（作り直した表示は、元の文字のすぐ後ろにだけ置く）
       for (const el of document.querySelectorAll('.cue-usage, .cue-usage-plain')) {
+        if (el.hasAttribute("data-uir-replacement")) continue
+        if (active.has(el.parentElement)) { el.remove(); continue }
         const src = el.previousElementSibling
         if (!src || !src.matches('span.whitespace-pre.tabular-nums') || !src.textContent.includes(MARK) || !shown(el)) el.remove()
       }
       for (const src of document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')) {
+        if (active.has(src.parentElement)) continue
         if (!src.textContent.includes(MARK)) { src.classList.remove('cue-usage-src'); continue }
         if (!shown(src)) continue // Orca が隠している版（幅が足りないとき用の短い版など）は扱わない
         const items = parse(src.textContent)
@@ -81,76 +123,16 @@
       { childList: true, subtree: true, characterData: true },
       (records) => { if (affectsSelector(records, '[data-usage-trigger], .cue-usage, .cue-usage-plain')) schedule() }, schedule)
     apply()
+    const timer = setInterval(schedule, 30000)
     const unsubUsagePref = onPrefChange(apply)
     window.__cueUsage = { rev: USAGE_REV, usageRow, stop: () => {
       stopped = true
+      clearInterval(timer)
+      syncNative(false)
       document.documentElement.classList.remove('cue-meter-format')
       unsubUsagePref()
       observer.disconnect()
       document.querySelectorAll('.cue-usage, .cue-usage-plain').forEach((el) => el.remove())
       document.querySelectorAll('.cue-usage-src').forEach((el) => el.classList.remove('cue-usage-src'))
-    } }
-  }) }
-  // 6. 設定画面の「使用量の表示形式」の横に「Chat UI Enhance の表示にする」ボタンを置く
-  //    押すと、5. が読み取る印付きの書式を設定欄に入れる（元に戻すときは Orca の「リセット」）
-  const FMT_REV = 7
-  if (window.__cueFmt?.rev !== FMT_REV) { whenReady(() => {
-    window.__cueFmt?.stop?.()
-    document.querySelectorAll('.cue-fmt-btn').forEach((el) => el.remove())
-    const TEMPLATE_JA = '«CUE»[ 5h={5h}][@({5h.reset})][ 週={7d}][@({7d.reset})][ Fable={fable}][ 30日={30d}]'
-    const TEMPLATE_EN = '«CUE»[ 5h={5h}][@({5h.reset})][ 7d={7d}][@({7d.reset})][ Fable={fable}][ 30d={30d}]'
-    const currentTemplate = () => (uiLang() === 'ja' ? TEMPLATE_JA : TEMPLATE_EN)
-    const setValue = (input, v) => {
-      const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
-      Object.getOwnPropertyDescriptor(proto, 'value').set.call(input, v)
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      input.dispatchEvent(new Event('change', { bubbles: true }))
-      input.focus(); input.blur()
-    }
-    let stopped = false
-    const decorate = () => {
-      if (stopped) return
-      const isUsageTitle = (text) => /^(?:使用量の表示形式|Usage(?:\s+display)?\s+format)$/i.test((text || '').trim())
-      const title = [...document.querySelectorAll('[data-settings-row] :is(div, span, h3, h4, label, p), [data-settings-search-title]')]
-        .find((e) => isUsageTitle(e.getAttribute('data-settings-search-title')) || (e.children.length === 0 && isUsageTitle(e.textContent)))
-      const placeholderInput = !title ? document.querySelector('[data-settings-row] :is(input, textarea)[placeholder*="{5h}"]') : null
-      const box = (title || placeholderInput)?.closest('[data-settings-row], [data-settings-search-title]')
-      const input = placeholderInput || (box && box.querySelector('input, textarea'))
-      if (!box || !input) return
-      const reset = [...box.querySelectorAll('button')].find((b) => /^(?:リセット|Reset)$/i.test(b.textContent.trim()))
-      let btn = box.querySelector('.cue-fmt-btn')
-      if (!btn) {
-        btn = document.createElement('button')
-        btn.type = 'button'
-        btn.className = 'cue-fmt-btn ' + (reset ? reset.className : '')
-        btn.addEventListener('click', () => { setValue(input, currentTemplate()); decorate() })
-        if (reset) reset.before(btn); else input.parentElement.after(btn)
-      }
-      const val = input.value.trim()
-      const on = val === TEMPLATE_JA || val === TEMPLATE_EN
-      const label = on
-        ? t('Chat UI Enhance の表示を使用中', 'Using Chat UI Enhance format')
-        : t('Chat UI Enhance の表示にする', 'Use Chat UI Enhance format')
-      if (btn.textContent !== label) btn.textContent = label
-      btn.disabled = on
-    }
-    let pend = false
-    const settingsSelector = '.settings-view-shell, [data-settings-row], [data-settings-search-title]'
-    const mo = new MutationObserver((records) => {
-      if (pend) return
-      const relevant = records.filter(({ target }) => !isLiveOutput(target))
-      if (!affectsSelector(relevant, settingsSelector) || !document.querySelector(settingsSelector)) return
-      pend = true
-      requestAnimationFrame(() => { pend = false; decorate() })
-    })
-    mo.observe(document.body, { childList: true, subtree: true })
-    const onInput = (e) => { if (e.target.closest?.('[data-settings-row]')) decorate() }
-    document.addEventListener('input', onInput, true)
-    decorate()
-    window.__cueFmt = { rev: FMT_REV, stop: () => {
-      stopped = true
-      mo.disconnect()
-      document.removeEventListener('input', onInput, true)
-      document.querySelectorAll('.cue-fmt-btn').forEach((el) => el.remove())
     } }
   }) }

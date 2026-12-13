@@ -1118,10 +1118,6 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 .cue-meter-format .uir-usage-list .bad { color: var(--cue-danger); }
 .cue-meter-format .uir-usage-list :is(.warn, .bad) .uir-usage-fill { opacity: 1; }
 
-/* 設定の「使用量の表示形式」に置くボタン */
-.cue-fmt-btn { margin-right: var(--cue-inset); white-space: nowrap; }
-.cue-fmt-btn:disabled { opacity: .55; cursor: default; }
-
 /* 会話の右クリックメニューと削除・リネームの確認（Orca のメニュー・ダイアログの見た目に寄せる） */
 /* UI Runtime のメニューとダイアログの影を共有。 */
 .cue-ctx { position: fixed; z-index: 2147483000; min-width: min(176px, calc(100vw - 8px)); max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow: auto; padding: var(--cue-space-sm); border-radius: var(--uir-menu-radius, 12px); background: var(--uir-menu-bg, var(--popover, #fff)); color: var(--uir-menu-fg, var(--popover-foreground, inherit)); border: 1px solid var(--uir-menu-border, var(--floating-border, var(--menu-border-default, var(--cue-hair)))); box-shadow: var(--uir-menu-shadow, var(--uir-menu-elevation)); }

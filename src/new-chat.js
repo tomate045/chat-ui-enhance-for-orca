@@ -90,7 +90,7 @@
       const statusExports = exportsOf(statusMods)
       const catalogExports = exportsOf(catalogMods)
 
-      const store = pickUnique(storeExports, (value) =>
+      const store = workspaceStore() || pickUnique(storeExports, (value) =>
         typeof value?.subscribe === 'function' && typeof value?.getState === 'function' &&
         'activeWorktreeId' in value.getState() && 'unifiedTabsByWorktree' in value.getState())
       // launch-agent-in-new-tab-*.js in modulepreload exports launchAgentInNewTabWithOutcome under a minified name.
