@@ -1011,7 +1011,7 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 /* 発言下の操作行。ホバー時も通常のレイアウトに含め、折り返した分も Orca が計測できるようにする。
    表示・非表示は純正の hover / focus-visible に従い、常時表示と編集中だけ上書きする。 */
 .cue-actrow { transition: opacity var(--cue-ease); }
-[data-native-chat-message-author="user"] > [data-native-chat-find-skip]:is([data-native-chat-hover-strip="prompt"], .cue-actrow, :has(> button, > time)),
+[data-native-chat-message-author="user"] > [data-native-chat-find-skip]:is(.cue-actrow, :has(> button, > time)),
 [data-native-chat-message-author="agent"] > [data-native-chat-reply-actions] {
   position: static !important;
   height: auto !important;
@@ -1025,7 +1025,7 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
   html.cue-no-hover-actions & { opacity: 1 !important; pointer-events: auto !important; }
 }
 [data-native-chat-message-author="agent"] > [data-native-chat-reply-actions] { margin-top: var(--cue-inset); }
-[data-native-chat-message-author="user"] > [data-native-chat-hover-strip="prompt"] { justify-content: flex-end; }
+[data-native-chat-message-author="user"] > [data-native-chat-find-skip]:is(.cue-actrow, :has(> button, > time)) { justify-content: flex-end; }
 [data-native-chat-message-author="user"]:is(:last-child, .cue-editing) > [data-native-chat-find-skip] {
   opacity: 1 !important;
   pointer-events: auto !important;

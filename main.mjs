@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const MODULE_VERSION = '2.3.0'
+const MODULE_VERSION = '2.3.1'
 // Orca installs workers under plugins/<registered key>/<content hash>/.
 // Git installs can use the repository owner instead of the manifest publisher.
 function registeredKey(root) {
