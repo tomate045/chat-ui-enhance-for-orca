@@ -10,7 +10,7 @@
   //      b) Orca の一覧が行だけの形 → その一覧の中
   //      c) Orca の一覧が無い（開いている会話が 0 件）→ 自前の一覧。開閉は直前の Orca の一覧の状態を引き継ぐ
   //    並びは最後に使った順。開いている会話（Orca の行）も同じ順に並べ替える（CSS の order）
-  const HIST_REV = 53
+  const HIST_REV = 54
   if (window.__cueHist?.rev !== HIST_REV) { whenReady(() => {
     const previousHistory = window.__cueHist
     previousHistory?.stop?.()
@@ -18,16 +18,6 @@
       get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v) } catch (e) { return d } },
       set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} },
     }
-    // 旧名（orcajp:）で保存した値を新しい名前へ移す（ピン留め・アーカイブ・折りたたみ・既読など）
-    try {
-      const legacyPrefix = 'orca' + 'jp:'
-      for (const k of Object.keys(localStorage)) {
-        if (!k.startsWith(legacyPrefix)) continue
-        const nk = 'cue:' + k.slice(legacyPrefix.length)
-        if (localStorage.getItem(nk) == null) localStorage.setItem(nk, localStorage.getItem(k))
-        localStorage.removeItem(k)
-      }
-    } catch (e) {}
 
     const sessionsByWt = new Map() // worktree id -> [{ id, title, agent, at, ss }]（新しい順。ss は Orca の structuredSession）
     // サービスの印（svg）。タブ 0 件で起動しても出せるよう覚えておく
@@ -52,7 +42,19 @@
       const s = Math.max(0, (Date.now() - t) / 1000)
       return s < 60 ? 'now' : s < 3600 ? Math.floor(s / 60) + 'm' : s < 86400 ? Math.floor(s / 3600) + 'h' : Math.floor(s / 86400) + 'd'
     }
-    const wtPath = (id) => id.split('::').slice(1).join('::')
+    const wtPath = (id) => {
+      if (typeof id !== 'string' || !id) return ''
+      const st = readOrcaState()
+      const known = st?.getKnownWorktreeById?.(id)?.path
+      if (known) return known
+      for (const list of Object.values(st?.worktreesByRepo || {})) {
+        if (!Array.isArray(list)) continue
+        const found = list.find((tree) => tree?.id === id && tree.path)
+        if (found) return found.path
+      }
+      if (id.startsWith('folder:')) return id.slice(7)
+      return id.includes('::') ? id.split('::').slice(1).join('::') : ''
+    }
     const titleOf = (row) => (row.querySelector('.truncate > span:first-child') || row.querySelector('.truncate') || row).textContent.trim()
     const setText = (el, v) => { if (el && el.textContent !== v) el.textContent = v }
     const setOrder = (el, v) => { if (el.style.order !== v) el.style.order = v }
@@ -123,7 +125,6 @@
         },
       }
     }
-    const importAll = async (urls) => (await Promise.all(urls.map((u) => import(u).catch(() => null)))).filter(Boolean)
     const orca = { store: null, open: null, deleteSession: null, renameSession: null }
     const diagnostics = {
       mode: 'pending',
@@ -166,14 +167,10 @@
         updateDiagnostics(adapter, false)
         return
       }
-      const hrefs = [...document.querySelectorAll('link[rel="modulepreload"]')].map((l) => l.href)
-      const load = (pattern) => importAll(hrefs.filter((href) => pattern.test(href)))
-      const loadOr = async (primary, fallback) => {
-        const mods = await load(primary)
-        return mods.length ? mods : load(fallback)
-      }
+      const hrefs = preloadedUrls()
+      const loadOr = (primary, fallback) => importPreloadedOr(hrefs, primary, fallback)
       const [storeMods, openMods, rpcMods, repoMods] = await Promise.all([
-        loadOr(/\/store-(?!patch-)[^/]+\.js$/, /\/client-[^/]+\.js$/),
+        importPreloadedBy(hrefs, /\/client-[^/]+\.js$/),
         loadOr(/\/open-existing-structured-session-[^/]+\.js$/, /\/App-[^/]+\.js$/),
         loadOr(/\/runtime-rpc-call-(?!queue-)[^/]+\.js$/, /\/client-[^/]+\.js$/),
         loadOr(/\/repo-removal-[^/]+\.js$/, /\/client-[^/]+\.js$/),
@@ -244,19 +241,25 @@
       fetching = true; again = false
       try {
         await refreshWorkerSessions(isCurrent)
-        for (const id of worktreeIds().filter((id) => id?.includes('::'))) {
-          if (!isCurrent() || document.visibilityState !== 'visible') break
-          try {
-            const r = await api.listSessions({ limit: 200, scopePaths: [wtPath(id)], includeAntigravityIdeSessions: false })
-            if (!isCurrent()) break
-            const list = (r.sessions || []).filter((x) => x.structuredSession?.workspaceId === id &&
-              !workerSessionIds.has(x.structuredSession.sessionId))
-              .map((x) => ({ id: x.structuredSession.sessionId, title: (x.title || '').trim(), agent: x.agent, hostId: x.executionHostId, pairingRevision: x.hostPairingRevision, at: Date.parse(x.updatedAt || x.modifiedAt || x.createdAt) || 0, ss: x.structuredSession }))
-              .filter((x) => x.title)
-              .sort((a, b) => b.at - a.at)
-            sessionsByWt.set(id, list)
-          } catch (e) {}
+        const targets = worktreeIds().map((id) => ({ id, path: wtPath(id) })).filter((item) => item.path)
+        let cursor = 0
+        const worker = async () => {
+          while (cursor < targets.length) {
+            if (!isCurrent() || document.visibilityState !== 'visible') break
+            const { id, path } = targets[cursor++]
+            try {
+              const r = await api.listSessions({ limit: 200, scopePaths: [path], includeAntigravityIdeSessions: false })
+              if (!isCurrent()) break
+              const list = (r.sessions || []).filter((x) => x.structuredSession?.workspaceId === id &&
+                !workerSessionIds.has(x.structuredSession.sessionId))
+                .map((x) => ({ id: x.structuredSession.sessionId, title: (x.title || '').trim(), agent: x.agent, hostId: x.executionHostId, pairingRevision: x.hostPairingRevision, at: Date.parse(x.updatedAt || x.modifiedAt || x.createdAt) || 0, ss: x.structuredSession }))
+                .filter((x) => x.title)
+                .sort((a, b) => b.at - a.at)
+              sessionsByWt.set(id, list)
+            } catch (e) {}
+          }
         }
+        await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker))
       } finally {
         fetching = false
         if (isCurrent()) render()
@@ -356,7 +359,7 @@
         actions: [{
           label: t('元に戻す', 'Undo'),
           primary: true,
-          run: () => { unarchiveSession(wid, sid, { restorePin: wasPinned }) },
+          run: () => { if (!historyStopped) unarchiveSession(wid, sid, { restorePin: wasPinned }) },
         }],
       })
     }
@@ -477,7 +480,7 @@
     const orcaItemsOf = (box) => [...box.children].filter((c) => !c.classList.contains('cue-closed-row') && !c.classList.contains('cue-date-sep'))
       .map((c) => ({ item: c, row: c.matches(ROW_SEL) ? c : c.querySelector(ROW_SEL) })).filter((x) => x.row)
 
-    const cleanupDom = (clearLegacyOrder = false) => {
+    const cleanupDom = (clearLegacyOrder = false, clearFlat = false) => {
       cancelModal?.()
       closeMenu()
       document.querySelectorAll('.cue-fold-toggle, .cue-closed-row, .cue-date-sep, .cue-hist-own, .cue-history-menu, .cue-confirm, .cue-row-actions').forEach((el) => el.remove())
@@ -486,6 +489,7 @@
       for (const el of document.querySelectorAll(classes.map((name) => '.' + name).join(', '))) {
         el.classList.remove(...classes)
       }
+      if (clearFlat || !window.__cueNewChat) syncFlatRepoClasses(document, null, () => false)
       for (const [item, order] of originalOrders) setOrder(item, order)
       originalOrders.clear()
       if (!clearLegacyOrder) return
@@ -640,7 +644,7 @@
             })
           }
         }
-        const useDateSeps = allowDividers && (pinnedList.length > 0 ? (unpinnedList.length > 0 || bucketStarts.length >= 1) : bucketStarts.length >= 2)
+        const useDateSeps = allowDividers && (pinnedList.length > 0 || bucketStarts.length >= 2)
         const orderFor = (idx) => (idx < 0 ? '-1' : String(useDateSeps ? idx * 2 + 1 : idx))
 
         // 開いている会話（Orca の行）を特定して、同じ順に並べ替える
@@ -735,9 +739,10 @@
           }
         }
 
-        // アーカイブ折りたたみ見出し（0 件のときは非表示、起動時は常に折りたたみ）
+        // アーカイブ折りたたみ見出し（非表示設定時または 0 件のときは非表示、起動時は常に折りたたみ）
+        const hideArchived = pref('hideArchivedSessions')
         let archSep = box.querySelector(':scope > .cue-archive-sep')
-        if (archivedSessions.length > 0) {
+        if (!hideArchived && archivedSessions.length > 0) {
           if (!archSep) {
             archSep = document.createElement('button')
             archSep.type = 'button'
@@ -780,6 +785,7 @@
       if (currentFocusedSid !== null || !document.querySelector(`${WT_SEL} ${ROW_SEL}[data-focused-agent-pane="true"]`)) {
         lastFocusedSid = currentFocusedSid
       }
+      sidebarObserver?.flush?.()
     }
 
     // ---- 閉じた会話を開き直す ----
@@ -944,6 +950,9 @@
       try {
         await orca.renameSession(s, next)
         s.title = next
+        const wid = s.ss?.workspaceId
+        const currentEntry = wid && sessionsByWt.get(wid)?.find((x) => x.id === s.id && x.hostId === s.hostId)
+        if (currentEntry) currentEntry.title = next
         try {
           const st = orca.store?.getState?.()
           if (typeof st?.setTabCustomLabel === 'function') {
@@ -1155,7 +1164,6 @@
     const onContext = (e) => {
       if (!historyActive()) return
       cancelContext()
-      if (!pref('enableLeftHistory')) return
       const row = e.target.closest && e.target.closest(`[data-sidebar-projects-list] ${ROW_SEL}`)
       if (!row) return
       const s = sessionOfRow(row)
@@ -1217,7 +1225,7 @@
         if (refresh) void fetchAll()
       })
     }
-    let unsubStore, sigTimer, slowTimer, sidebarObserver
+    let unsubStore, slowTimer, sidebarObserver
     let updating = false
     const onSidebarMutations = (records) => {
       if (!historyActive()) return
@@ -1245,7 +1253,9 @@
             && tabsChanged(state.unifiedTabsByWorktree)
           if (refresh || state.agentStatusByPaneKey !== previous?.agentStatusByPaneKey
             || state.agentStatusEpoch !== previous?.agentStatusEpoch
-            || state.activeWorktreeId !== previous?.activeWorktreeId) queueRender(refresh)
+            || state.activeWorktreeId !== previous?.activeWorktreeId
+            || state.activeWorkspaceExecutionHostId !== previous?.activeWorkspaceExecutionHostId
+            || state.worktreesByRepo !== previous?.worktreesByRepo) queueRender(refresh)
         })
       } catch {}
       sidebarObserver = watchMountedTargets(() => [
@@ -1254,15 +1264,7 @@
       ], `${SIDEBAR_SHELL}, ${SIDEBAR}, ${TAB_STRIP}`, { childList: true, subtree: true, attributes: true,
         attributeFilter: ['aria-expanded', 'data-focused-agent-pane', 'aria-label', 'data-worktree-id', 'data-tab-id'],
       }, onSidebarMutations, () => queueRender(worktreesChanged() || (!idMode() && tabsChanged())))
-      if (typeof unsubStore !== 'function') {
-        unsubStore = null
-        sigTimer = setInterval(() => {
-          if (!historyActive()) return
-          const worktrees = worktreesChanged()
-          const tabs = tabsChanged()
-          if (worktrees || tabs) queueRender(true)
-        }, 1500)
-      }
+      if (typeof unsubStore !== 'function') unsubStore = null
       slowTimer = setInterval(fetchAll, 60000) // 他の場所で増えた会話と、経過時間の表示を更新する
       void fetchAll()
     }
@@ -1270,7 +1272,6 @@
       updating = false
       historyGeneration++
       again = false
-      clearInterval(sigTimer)
       clearInterval(slowTimer)
       clearTimeout(fetchTimer)
       fetchTimer = null

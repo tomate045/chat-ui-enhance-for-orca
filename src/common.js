@@ -1,3 +1,4 @@
+  const sidebarSearchSelector = '[data-contextual-tour-target="sidebar-navigation"] button:has(> .lucide-search)'
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const waitFor = async (check, timeoutMs, intervalMs = 80) => {
     const deadline = Date.now() + timeoutMs
@@ -11,6 +12,29 @@
   // Release input immediately. Only transient surfaces remain for the short visual exit.
   const exitAnimation = el => window.UIRuntime.ui.exitAnimation(el, '--cue-dur-quick')
   const dismiss = (el, after) => window.UIRuntime.ui.dismiss(el, after, '--cue-dur-quick')
+  const chunkCache = new Map()
+  const importPreloadedChunk = (url) => {
+    if (chunkCache.has(url)) return chunkCache.get(url)
+    const pending = import(url).then((mod) => mod || null, () => {
+      chunkCache.delete(url)
+      return null
+    })
+    chunkCache.set(url, pending)
+    return pending
+  }
+  const preloadedUrls = () =>
+    [...new Set([...document.querySelectorAll('link[rel="modulepreload"]')].map((link) => link.href))]
+  const importPreloadedBy = async (urls, pattern, matchPathname = false) => {
+    const matched = urls.filter((url) => {
+      try { return pattern.test(matchPathname ? new URL(url).pathname : url) } catch { return false }
+    })
+    return (await Promise.all(matched.map(importPreloadedChunk))).filter(Boolean)
+  }
+  const importPreloadedOr = async (urls, primary, fallback, matchPathname = false) => {
+    const mods = await importPreloadedBy(urls, primary, matchPathname)
+    return mods.length ? mods : importPreloadedBy(urls, fallback, matchPathname)
+  }
+
   const workspaceStore = () => {
     const store = window.UIRuntime.orca.getStore()
     const state = store?.getState?.()
@@ -52,7 +76,7 @@
       const selected = select()
       const next = [...new Set(selected.filter((el) => el?.isConnected))]
       const changed = !initialized || next.length !== targets.length || next.some((el, index) => el !== targets[index])
-      const discover = !selected[0]?.isConnected
+      const discover = selected.length === 0 || selected.some((el) => el === null || (el && !el.isConnected))
       if (!changed && !moved && discovering === discover) return
       discovering = discover
       attachment.disconnect()
@@ -73,7 +97,7 @@
       initialized = true
     }
     refresh()
-    return { refresh, disconnect: () => {
+    return { refresh, flush: () => { content.takeRecords() }, disconnect: () => {
       stopped = true
       content.disconnect()
       attachment.disconnect()

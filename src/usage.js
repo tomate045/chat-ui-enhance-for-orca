@@ -1,17 +1,8 @@
-  // Runtime reads native usage windows. Old marked templates remain readable.
-  const USAGE_REV = 20
+  // Runtime reads native usage windows.
+  const USAGE_REV = 21
   if (window.__cueUsage?.rev !== USAGE_REV) { whenReady(() => {
     window.__cueUsage?.stop?.()
-    document.querySelectorAll('.cue-usage, .cue-usage-plain').forEach((el) => el.remove())
-    const MARK = '«CUE»'
-    const parse = (text) => {
-      if (!text.includes(MARK)) return []
-      const out = []
-      const re = /(5h|週|7d|Week|Fable|30日|30d)=(\d+)%?(?:@\(([^)]*)\))?/g
-      let m
-      while ((m = re.exec(text))) out.push({ k: m[1], v: +m[2], t: (m[3] || '').replace(/\s+/g, '') })
-      return out
-    }
+    document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
     const usageRow = w => window.UIRuntime.ui.usageChip({
       label: w.k, percent: w.v, usedPercent: w.used, countdown: w.t,
       classes: { chip: 'cue-u', label: 'cue-uk', track: 'cue-ut', value: 'cue-uv', time: 'cue-ur' },
@@ -60,57 +51,13 @@
     let stopped = false
     const apply = () => {
       if (stopped) return
-      const enabled = pref('enableUsageFormat')
-      const active = syncNative(enabled)
-      const marked = active.size > 0 || enabled && [...document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')]
-        .some(src => src.textContent.includes(MARK))
-      document.documentElement.classList.toggle('cue-meter-format', marked)
-      // 元の文字と整形済みの表示は同じ親を持つため、可視性の読み取りを共有する。
-      const visibility = new WeakMap()
-      const shown = (el) => {
-        const parent = el.parentElement
-        if (!parent) return false
-        if (!visibility.has(parent)) {
-          visibility.set(parent, parent.getClientRects().length > 0 && getComputedStyle(parent).visibility !== 'hidden')
-        }
-        return visibility.get(parent)
-      }
-      // 元の文字が入れ替わったあとに残った表示を片付ける（作り直した表示は、元の文字のすぐ後ろにだけ置く）
-      for (const el of document.querySelectorAll('.cue-usage, .cue-usage-plain')) {
-        if (el.hasAttribute("data-uir-replacement")) continue
-        if (active.has(el.parentElement)) { el.remove(); continue }
-        const src = el.previousElementSibling
-        if (!src || !src.matches('span.whitespace-pre.tabular-nums') || !src.textContent.includes(MARK) || !shown(el)) el.remove()
-      }
-      for (const src of document.querySelectorAll('[data-usage-trigger] span.whitespace-pre.tabular-nums')) {
-        if (active.has(src.parentElement)) continue
-        if (!src.textContent.includes(MARK)) { src.classList.remove('cue-usage-src'); continue }
-        if (!shown(src)) continue // Orca が隠している版（幅が足りないとき用の短い版など）は扱わない
-        const items = parse(src.textContent)
-        let mine = src.nextElementSibling
-        if (!mine || !mine.matches('.cue-usage, .cue-usage-plain')) {
-          if (!items.length) { src.classList.remove('cue-usage-src'); continue } // 読み取れなければ元の表示を出す
-          mine = document.createElement('span'); mine.className = 'cue-usage'
-          src.after(mine)
-        }
-        if (!items.length) { mine.remove(); src.classList.remove('cue-usage-src'); continue }
-        src.classList.add('cue-usage-src')
-        mine.className = enabled ? 'cue-usage' : 'cue-usage-plain'
-        if (!enabled) {
-          const text = items.map(({ k, v, t }) => k + ' ' + v + '%' + (t ? ' (' + t + ')' : '')).join('  ')
-          if (mine.textContent !== text) mine.textContent = text
-          delete mine.dataset.h
-          continue
-        }
-        const signature = JSON.stringify(items)
-        if (mine.dataset.h !== signature) { mine.replaceChildren(...items.map(usageRow)); mine.dataset.h = signature }
-      }
+      const active = syncNative(pref('enableUsageFormat'))
+      document.documentElement.classList.toggle('cue-meter-format', active.size > 0)
     }
-    let pend = false
+    let rafId = null
     const schedule = () => {
-      if (pend) return
-      pend = true
-      requestAnimationFrame(() => { pend = false; apply() })
+      if (rafId !== null || stopped) return
+      rafId = requestAnimationFrame(() => { rafId = null; apply() })
     }
     const statusSelector = '[data-orca-status-bar], [data-usage-trigger]'
     const statusTargets = () => {
@@ -121,18 +68,20 @@
     }
     const observer = watchMountedTargets(statusTargets, statusSelector,
       { childList: true, subtree: true, characterData: true },
-      (records) => { if (affectsSelector(records, '[data-usage-trigger], .cue-usage, .cue-usage-plain')) schedule() }, schedule)
+      (records) => { if (affectsSelector(records, '[data-usage-trigger], .cue-usage')) schedule() }, schedule)
     apply()
     const timer = setInterval(schedule, 30000)
     const unsubUsagePref = onPrefChange(apply)
     window.__cueUsage = { rev: USAGE_REV, usageRow, stop: () => {
       stopped = true
+      if (rafId !== null) cancelAnimationFrame(rafId)
+      rafId = null
       clearInterval(timer)
       syncNative(false)
       document.documentElement.classList.remove('cue-meter-format')
       unsubUsagePref()
       observer.disconnect()
-      document.querySelectorAll('.cue-usage, .cue-usage-plain').forEach((el) => el.remove())
+      document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
       document.querySelectorAll('.cue-usage-src').forEach((el) => el.classList.remove('cue-usage-src'))
     } }
   }) }

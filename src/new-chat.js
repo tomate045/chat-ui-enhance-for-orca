@@ -1,5 +1,5 @@
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 20
+  const NEW_CHAT_REV = 22
   if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
     window.__cueNewChat?.stop?.()
 
@@ -7,7 +7,6 @@
     const worktreeSelector = '[data-sidebar-projects-list] [data-worktree-id][role="option"]'
     const surfaceSelector = '[data-worktree-card-surface]'
     const timeSelector = '[data-worktree-card-hover-trigger] [data-worktree-card-slot="time"]'
-    const searchSelector = 'button:has(> .lucide-search)'
     const paneHostSelector = '[data-retained-pane-host], [data-workspace-shell-content]'
     const homeGroupSelector = '[data-workspace-shell-content]'
     const tabStripSelector = '[data-tab-group-strip-id] .terminal-tab-strip'
@@ -15,6 +14,7 @@
     const navigationSelector = '.compact-agent-row, .terminal-tab-strip [data-tab-id]'
     const byWorktreeKey = 'cue:last-agent-by-wt'
     const lastAgentKey = 'cue:last-agent'
+    const draftKey = 'cue:new-chat-draft'
     const newChatLabel = () => t('新しいチャット', 'New chat')
     const pen = '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M16.376 3.622a1 1 0 0 1 4.002 4.002L12.368 15.634a2 2 0 0 1-.843.497l-2.51.742a.5.5 0 0 1-.621-.621l.742-2.51a2 2 0 0 1 .497-.843z"/>'
     const icon = (size, paths) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`
@@ -28,8 +28,22 @@
     const read = (key, fallback) => {
       try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback }
     }
-    let launchSequence = 0, lastRemembered = 0
+    let launchSequence = 0, lastRemembered = 0, memoryDraft = ''
     const lastRememberedByWorktree = new Map()
+    const readDraft = () => {
+      try { return localStorage.getItem(draftKey) ?? '' } catch { return memoryDraft }
+    }
+    const writeDraft = (value) => {
+      const next = typeof value === 'string' ? value : ''
+      memoryDraft = next
+      try {
+        if (next) localStorage.setItem(draftKey, next)
+        else localStorage.removeItem(draftKey)
+      } catch {}
+    }
+    const clearSubmittedDraft = (view) => {
+      if (view && typeof view.submittingDraft === 'string' && readDraft() === view.submittingDraft) writeDraft('')
+    }
     const lastAgent = () => {
       try { return localStorage.getItem(lastAgentKey) } catch { return null }
     }
@@ -59,18 +73,12 @@
       typeof value === 'function' && patterns.every((pattern) => typeof pattern === 'function' ? pattern(value, fnSource(value)) : pattern.test(fnSource(value))))
 
     const loadOrca = async () => {
-      const urls = [...new Set([...document.querySelectorAll('link[rel="modulepreload"]')].map((link) => link.href))]
-      const importBy = async (pattern) => {
-        const mods = await Promise.all(urls.filter((url) => pattern.test(new URL(url).pathname)).map((url) => import(url).catch(() => null)))
-        return mods.filter(Boolean)
-      }
+      const urls = preloadedUrls()
+      const importBy = (pattern) => importPreloadedBy(urls, pattern, true)
       const exportsOf = (mods) => mods.flatMap((mod) => Object.values(mod))
-      const importOr = async (primary, fallback) => {
-        const mods = await importBy(primary)
-        return mods.length ? mods : importBy(fallback)
-      }
+      const importOr = (primary, fallback) => importPreloadedOr(urls, primary, fallback, true)
       const [storeMods, launchMods, repoMods, detectMods, prefMods, availMods, providerMods, statusMods, catalogMods] = await Promise.all([
-        importOr(/\/store-(?!patch-)[\w$-]+\.js$/, /\/client-[\w$-]+\.js$/),
+        importBy(/\/client-[\w$-]+\.js$/),
         importOr(/\/launch-agent-in-new-tab-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
         importOr(/\/repo-removal-[\w$-]+\.js$/, /\/client-[\w$-]+\.js$/),
         importOr(/\/agent-detection-target-inventory-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
@@ -190,6 +198,7 @@
         fallback.split(/[\\/]/).filter(Boolean).at(-1) || repo || wid
       return { wid, host: host || treeHost(tree), row, name, repo, repoId: tree?.repoId ?? target.repoId }
     }
+    const targetDisplayName = (target) => (target && isProjectWorktreeBlocked(target.repoId) && target.repo) ? target.repo : (target?.name || '')
     const worktreeKey = ({ wid, host }) => JSON.stringify([wid, host ?? 'local'])
     const worktrees = () => {
       const current = state()
@@ -292,8 +301,12 @@
     }
     const agentName = (agent) => orca?.agentLabel?.(agent) ||
       ({ claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode', opencode2: 'OpenCode 2', pi: 'Pi' })[agent] || agent
-    const titleFor = (target, agent) => [newChatLabel(), [...new Set([target?.repo, target?.name].filter(Boolean))].join(' / '),
-      agent && agentName(agent)].filter(Boolean).join(' · ')
+    const titleFor = (target, agent) => {
+      const loc = target && isProjectWorktreeBlocked(target.repoId) && target.repo
+        ? targetDisplayName(target)
+        : [...new Set([target?.repo, target?.name].filter(Boolean))].join(' / ')
+      return [newChatLabel(), loc, agent && agentName(agent)].filter(Boolean).join(' · ')
+    }
 
     const activeTabAgent = (current, target) => {
       const groups = current?.unifiedTabsByWorktree
@@ -318,6 +331,20 @@
       antigravity: "<img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAABYlBMVEVHcEw5iPw2i/IziPztaDo3ifeJwGA6iPhkhug3ifjtVEg6ivgujO00h/8wivRztHQ0iftrgdLrhy41ifA0iPs+mMJNrp7rWEgwifjgryrcVmJ4wXDiUlmPeMCGxWK3w0FhprPZVmJato0pktxVjflCqKqjbqeLxWKQeL/opSZBp6z1Uj3Xuy01ifwwiPg1h/87if8wh/wvivRCiv4vi+8zktxNjPsvjek1ltEwj+Q5nMTwV0BDpK9Rg+hZifJ5e8tMq6C7ZHk+h/k2h/nOW2lXsJBAn7mGdrx1vG9dgd1Jh/SebZ3lU07meDlitoKuZo1kfszdWlOgvlBWk69wgttBhe/Ia14/iOTaZ01Cj87gpSxzfbOHdqeVcaxMh9O7uz90loxwiKFah77GelWfrVdToKGSe4uud2+kcIXlky6Sm22+qENyp37Mh0iHq2pfpo6tmVeuh2LSszGJhonJlkKWi3VeO12PAAAALXRSTlMARBro/o/8f/1lxVMt8q79vAf6/cv6i23YVBo4QcePmg6TzuC5S3QaM6re4bufpM1dAAADxklEQVRYhZ2X+T9iURTAXz2VVIQYxowxY4wxM7wShWwVSrIvlchStopR+P/n3O0t3tqcH933/d5zzj339sFxBjE40dOz3dbxwegbI/z09AEE221tsf9STJyC4IEIYh2t83+aTVEAht+t8l+aRPC4TVJoNYfBi4tms3b6+voIhjw2fG1JcAFRq9WwoJxv2wdB7GMrBcgE5e18Pr8fy7ZSxPgBRKVSe35+fmyUy2VsiMU+WU8A85UKCBpIcAKCbDZrOYURkkDlqfpcbSDDyUl+HxmspjB84HQ6nyCq1epbo3F3d0INVlNwyniIO2RYW0OGbkv8kNOZTnd1ddXr9cvLt5e3WzDEicHanRjGfB3zl5cvL7e39/fxeBwMFmvA/E79LwQIrmSGtX0rwzSUTqd3dtYBv7k5PLyCOEOGXWywUEP3MObXAUcCMBSvzs62qMFKDV0if4ji+rpYLIJhaxcbzPlxzK+uLi5ubBz2AS8z7MbXzGepX+L7+gqFAjLsIcM5TsL8Un9T8oVSqbS3t7dSTFGDqYDxCwtzc8DnmCGVOscGs4MckvjC3OzsbC6XWyqVNsFAFLs/zFog7Y/w+RwyLG1Khs9mLZDx8/PRaDSHFZugoAZjvlvOR6Mzvb29x8fHS0s4CWRInf80FIwp+RlqOMaGoxWkMG5Cv5Kfnp5KJpMJ0QCKlHETfsl5wKeQIJkARYYYQGHEj0j8DOGxAAyZDBja25HAqAlj8v0RHgqFiAAZlrHhyGXUAjUPIYiG5XZQGDWhT1F/iPKCMCk3tOs/rXbF/qGQz+9wu12dvDAZDCbCCSRACpuuwE3nj/C8h/3dFhCCwWA4HIlEkMGhK+iU56/4zI0F4Qwx6AogAbw/4t3KJRsxkBzsOrxXxqvOSm5wa9EQDjpAwHeqV11YgAyR7zqCUfEAfFrLAZZCJKJ9kHapgZoHZReLiHi01jmX2AC/doYu0aBdwyi7QSG9LvvENmiterUnQB50GsLaNTjEG6A/6zwzaBXJTlA9AlLYBGYYUa15WAJJfZ7jBphBvcsAK0BvzHB4BWRACtUKK4A34jnOzwzv9/GzBPQvOw67QA3vNvIyPmDMw2ERQTCsPMkA8NPoDdObISl8NAdFCh46gkZHyMImCEQh/7aX8gPmPLxbzCBl20l+RKwUwIpACrFfbsZr31JVeAVqoJfGy34E9F/bd+GhBgEPg53xGs+YXriYAU0NT/PXeUW0w8EM3Zyr9f3lOTg4fqq1+lm4icDHEd7kBmiFF58mz9n40IDL2r8yqiQCvN/+D+aPcPZ+RgT3AAAAAElFTkSuQmCC\" width=\"14\" height=\"14\" alt=\"\" aria-hidden=\"true\">",
     }
     const ownIconSelector = '[data-cue-home], .cue-home-pop, [data-cue-home-tab], [data-cue-new-chat-top]'
+    let cachedIconStore = null
+    let cachedIconRaw = null
+    const readCachedIcons = () => {
+      try {
+        const raw = localStorage.getItem('cue:agent-icons')
+        if (raw !== cachedIconRaw) {
+          cachedIconRaw = raw
+          cachedIconStore = raw ? (JSON.parse(raw) || {}) : {}
+        }
+        return cachedIconStore || {}
+      } catch {
+        return cachedIconStore || {}
+      }
+    }
     const agentIcon = (container, agent, hideWhenMissing = false) => {
       if (!agent) {
         if (container.dataset.agentIcon) delete container.dataset.agentIcon
@@ -328,16 +355,22 @@
         if (hideWhenMissing && !container.hidden) container.hidden = true
         return
       }
-      if (container.dataset.agentIcon !== agent) container.dataset.agentIcon = agent
+      const sameAgent = container.dataset.agentIcon === agent
+      if (!sameAgent) container.dataset.agentIcon = agent
+      const existing = iconMarkup.get(container)
+      if (sameAgent && existing && container.firstElementChild) {
+        if (hideWhenMissing && container.hidden) container.hidden = false
+        return
+      }
       const keys = agent === 'opencode2' ? [agent, 'opencode'] : [agent]
-      const cached = read('cue:agent-icons', {})
+      const cached = readCachedIcons()
       const live = [...document.querySelectorAll('[data-agent-icon]')]
         .find((element) => element !== container && !element.closest?.(ownIconSelector) &&
           keys.includes(element.dataset.agentIcon) && element.querySelector('svg, img'))
       const markup = live?.innerHTML ||
         keys.map((key) => cached[key]).find((value) => typeof value === 'string') ||
         keys.map((key) => fallbackAgentIcons[key]).find((value) => typeof value === 'string') || ''
-      if (iconMarkup.get(container) !== markup) {
+      if (existing !== markup) {
         iconMarkup.set(container, markup)
         container.innerHTML = markup
       }
@@ -564,7 +597,7 @@
     const syncHome = (view) => {
       const { pills, root, tab, input, send, busy, switching, agent, model, effort, loading, target } = view
       const efforts = effortChoices(model)
-      const text = { worktree: target.name, agent: agent ? agentName(agent) : t('エージェント', 'Agent'),
+      const text = { worktree: targetDisplayName(target), agent: agent ? agentName(agent) : t('エージェント', 'Agent'),
         model: model?.label ?? model?.id ?? t('モデル', 'Model'), effort: efforts.find((entry) => entry.value === effort)?.label ?? t('既定', 'Default') }
       for (const [kind, pill] of Object.entries(pills)) {
         pill.querySelector('.cue-home-pill-label').textContent = text[kind]
@@ -593,12 +626,14 @@
       else delete send.dataset.empty
       send.setAttribute('aria-label', empty ? t('新しいチャットを開く', 'Open new chat') : t('送信', 'Send'))
     }
-    const loadModels = async (view) => {
+    const loadModels = async (view, preferredModel = null, preferredEffort = undefined) => {
       const generation = ++view.modelGeneration
       const { target, agent, endpoint } = view
       const saved = savedOptions(view)
       view.models = []
-      selectModel(view, saved?.model ? { id: saved.model, label: saved.model } : null)
+      const initialModel = preferredModel ?? (saved?.model ? { id: saved.model, label: saved.model } : null)
+      selectModel(view, initialModel, preferredEffort)
+      if (preferredEffort !== undefined && initialModel) view.effort = preferredEffort
       view.loading = !!(agent && orca.rpc)
       syncHome(view)
       if (!view.loading) return
@@ -619,11 +654,18 @@
       if (home !== view || generation !== view.modelGeneration) return
       if (models.length) {
         view.models = models
-        const preferred = models.find((model) => model.id === saved?.model) ??
+        const preferred = (preferredModel?.id ? models.find((model) => model.id === preferredModel.id) : null) ??
+          models.find((model) => model.id === saved?.model) ??
           (configured?.model ? models.find((model) => model.id === configured.model) : null) ??
           models.find((model) => model.isDefault) ?? models[0]
-        const configuredEffort = configured?.model === preferred?.id ? configured?.effort : undefined
-        selectModel(view, preferred, configuredEffort)
+        const fallbackEffort = preferredModel?.id && preferred?.id === preferredModel.id && preferredEffort !== undefined
+          ? preferredEffort
+          : (configured?.model === preferred?.id ? configured?.effort : undefined)
+        selectModel(view, preferred, fallbackEffort)
+        if (preferredModel?.id && preferred?.id === preferredModel.id && preferredEffort !== undefined &&
+            effortChoices(preferred).some((entry) => entry.value === preferredEffort)) {
+          view.effort = preferredEffort
+        }
       }
       view.loading = false
       syncHome(view)
@@ -648,34 +690,43 @@
     const submitHome = async (view) => {
       if (view.busy || view.switching || !view.agent) return
       const draft = view.input.value
+      view.submittingDraft = draft
       closeMenu()
       view.busy = true
       syncHome(view)
       const success = await launch(view.target, view.agent, {
         prompt: draft.trim(), model: view.model?.id, effort: view.effort,
-        onSurfaceReady: () => { if (home === view) closeHome() },
+        onSurfaceReady: () => {
+          if (home === view) {
+            clearSubmittedDraft(view)
+            closeHome()
+          }
+        },
         onSurfacePending: (before) => { if (home === view) view.pendingLaunch = before },
       })
       if (success) {
+        clearSubmittedDraft(view)
         if (home === view) closeHome()
         return
       }
       if (home === view) {
+        writeDraft(draft)
         view.navigation = navigation()
         view.pendingLaunch = null
         view.busy = false
         syncHome(view)
         view.input.focus({ preventScroll: true })
       } else if (!home && draft.trim() && !lifetime?.signal.aborted) {
+        writeDraft(draft)
         openHome(view.target, view.trigger?.isConnected ? view.trigger : null, {
           agents: view.agents,
           initial: view.agent,
           endpoint: view.endpoint,
+          preferredModel: view.model,
+          preferredEffort: view.effort,
         })
         if (home) {
           home.input.value = draft
-          if (view.model) home.model = view.model
-          if (view.effort) home.effort = view.effort
           syncHome(home)
           home.input.focus({ preventScroll: true })
         }
@@ -724,8 +775,21 @@
       if (toggle || view.busy || button.disabled) return
       const kind = button.dataset.cueHomePicker
       const selected = { worktree: worktreeKey(view.target), agent: view.agent, model: view.model?.id, effort: view.effort }[kind]
-      const entries = kind === 'worktree' ? worktrees().map((target) =>
-        ({ value: worktreeKey(target), label: target.name, sub: target.repo, target })) : kind === 'agent'
+      const entries = kind === 'worktree' ? (() => {
+        const targets = worktrees()
+        const repoCounts = new Map()
+        for (const target of targets) {
+          if (target.repoId) repoCounts.set(target.repoId, (repoCounts.get(target.repoId) || 0) + 1)
+        }
+        return targets.map((target) => {
+          const useProjectName = Boolean(isProjectWorktreeBlocked(target.repoId) && target.repo)
+          const label = useProjectName ? target.repo : target.name
+          const sub = useProjectName
+            ? ((repoCounts.get(target.repoId) || 0) > 1 && target.name && target.name !== target.repo ? target.name : undefined)
+            : target.repo
+          return { value: worktreeKey(target), label, sub, target }
+        })
+      })() : kind === 'agent'
         ? view.agents.map((agent) => ({ value: agent, label: agentName(agent) }))
         : kind === 'model' ? view.models.map((model) =>
           ({ value: model.id, label: model.label ?? model.id, sub: model.description, model }))
@@ -815,8 +879,13 @@
         agent: options.initial, endpoint: options.endpoint, navigation: navigation(), opening: true, modelGeneration: 0, models: [],
       }
       view.tab = createHomeTab(view)
+      const savedDraft = readDraft()
+      if (savedDraft) input.value = savedDraft
       const listeners = { signal: controller.signal }
-      input.addEventListener('input', () => syncHome(view), listeners)
+      input.addEventListener('input', () => {
+        writeDraft(view.input.value)
+        syncHome(view)
+      }, listeners)
       send.addEventListener('click', () => { void submitHome(view) }, listeners)
       for (const button of Object.values(pills)) button.addEventListener('click', () => openMenu(view, button), listeners)
       anchor?.classList.add('cue-nc-open')
@@ -826,11 +895,12 @@
         attachHomeTab(view)
         observer?.refresh()
         input.focus({ preventScroll: true })
+        if (savedDraft) input.setSelectionRange?.(savedDraft.length, savedDraft.length)
       } finally {
         view.navigation = navigation()
         view.opening = false
       }
-      void loadModels(view)
+      void loadModels(view, options.preferredModel ?? null, options.preferredEffort)
     }
     const cancelActivation = () => {
       pendingActivation?.abort()
@@ -845,7 +915,10 @@
         unsubscribeStore = orca.store.subscribe((current = state()) => {
           if (home) {
             syncAddedProject()
-            if (home?.busy && home.pendingLaunch && surfaceReady(current, home.pendingLaunch)) closeHome()
+            if (home?.busy && home.pendingLaunch && surfaceReady(current, home.pendingLaunch)) {
+              clearSubmittedDraft(home)
+              closeHome()
+            }
             if (home && !home.opening && !home.busy && !home.awaitingProject &&
                 navigation(current).some((value, index) => value !== home.navigation[index])) closeHome()
           }
@@ -958,10 +1031,10 @@
     }
     const sync = () => {
       const shell = document?.querySelector(shellSelector)
-      if (!shell && !topRow && pens.size === 0) return
+      if (!shell && !topRow && pens.size === 0 && !home) return
       const current = state()
       const rows = shell ? worktreeRows(shell, current) : []
-      const native = shell?.querySelector(searchSelector)
+      const native = shell?.querySelector(sidebarSearchSelector)
       const replacement = shell?.querySelector('.cue-vs-box')
       const search = replacement && replacement.nextElementSibling !== native ? replacement : native || replacement
       if (search) {
@@ -979,7 +1052,8 @@
         const dest = main.querySelector('.cue-nc-dest')
         const hideDest = !quickMode || !target
         if (dest.hidden !== hideDest) dest.hidden = hideDest
-        if (name.textContent !== (target?.name || '')) name.textContent = target?.name || ''
+        const destLabel = targetDisplayName(target)
+        if (name.textContent !== destLabel) name.textContent = destLabel
         agentIcon(main.querySelector('.cue-nc-dest-agent'), agent, true)
       } else topRow?.remove()
       const slots = new Set()
@@ -1033,7 +1107,10 @@
           if (pane) pane.append(home.root)
           else if (!home.awaitingProject && !home.projectModalOpen) closeHome()
         }
-        if (home?.root.isConnected && !home.busy) attachHomeTab(home)
+        if (home?.root.isConnected && !home.busy) {
+          attachHomeTab(home)
+          syncHome(home)
+        }
         observer?.refresh()
       }
     }
@@ -1165,14 +1242,16 @@
       window.addEventListener('blur', blur, { signal })
       window.addEventListener('keydown', keydown, { capture: true, signal })
       observer = watchMountedTargets(() => {
-        const group = home && (home.root.isConnected ? home.root.closest(homeGroupSelector) ?? home.root.parentElement : homePane())
-        const strip = (home || quickMode) && (group?.querySelector(tabStripSelector) ?? document.querySelector(tabStripSelector))
-        const titlebar = home && document.querySelector('.titlebar')
+        const group = home ? (home.root.isConnected ? home.root.closest(homeGroupSelector) ?? home.root.parentElement : homePane()) : false
+        const rawStrip = (home || quickMode) ? (group?.querySelector?.(tabStripSelector) ?? document.querySelector(tabStripSelector)) : false
+        const strip = rawStrip ? (!group?.contains?.(rawStrip) ? rawStrip : false) : rawStrip
+        const rawTitlebar = home ? document.querySelector('.titlebar') : false
+        const titlebar = rawTitlebar ? (!group?.contains?.(rawTitlebar) ? rawTitlebar : false) : rawTitlebar
         return [
           document.querySelector(shellSelector),
           group,
-          strip && !group?.contains(strip) && strip,
-          titlebar && !group?.contains(titlebar) && titlebar,
+          strip,
+          titlebar,
         ]
       }, `${shellSelector}, ${paneHostSelector}, ${tabStripSelector}, .titlebar, ${titlebarTabsSelector}`, { childList: true, subtree: true, attributes: true,
         attributeFilter: ['aria-current', 'data-worktree-id', 'data-agent-icon', 'data-sidebar-content-shell', 'data-index', 'data-repo-header-id', 'data-worktree-virtual-row-key'],

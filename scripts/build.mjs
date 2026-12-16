@@ -10,7 +10,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SRC_DIR = path.join(ROOT, 'src')
 const OUT_FILE = path.join(ROOT, 'assets', 'chat-ui-enhance.js')
 
-export const SCRIPT_VERSION = '2026-12-14.1'
+export const SCRIPT_VERSION = '2026-12-15.2'
 
 const MODULES = [
   'common.js',
@@ -25,16 +25,15 @@ const MODULES = [
 
 export function renderBundle() {
   const header = [
-    '// Chat UI Enhance — Orca の画面に読み込まれるスクリプト（index.html の書き換えから読み込む）。',
+    '// Chat UI Enhance — UI Module Loader 経由で Orca の画面に読み込まれるスクリプト。',
     '// このファイルは scripts/build.mjs により src/ 配下のモジュールから生成されます。直接編集せず src/ を編集してください。',
     '//   0. プラグイン設定の同期（設定画面で各機能をオン・オフ）',
-    '//   1. 配布済み CSS / JS の指紋を確認し、変更されたファイルを読み直す',
-    '//   2. ワークツリーの下の会話一覧（「N 個の Agent」）を、起動したときに開いた状態にする',
     '//   3. 自分のメッセージを書き換えてやり直す鉛筆ボタン（送信した時点で巻き戻しを確定する。Claude・Codex のみ）',
     '//   4. 左の一覧に、閉じた会話・ホバークイック操作・会話専用メニューを並べる',
     '//   5. 下の使用量表示を、ラベル・メーター・%・残り時間の形に整える',
     '//   7. 起動直後に使用量を 1 回取り直す（Orca が起動時に Codex の使用量を取り損ねるため）',
-    '//   8. Chat Prompt Suggest 連携（ゴーストテキスト提案・Tab 確定・設定画面の動的モデル選択）',
+    '//   8. 左カラムのセッション検索に SQLite の日本語部分一致を加える',
+    '//   9. 左上とワークツリー行から新しいチャットを開く',
     '(() => {\n  const __cueRun = (moduleContext) => {',
     `  const VERSION = '${SCRIPT_VERSION}'`,
     '',

@@ -1,7 +1,7 @@
   // 3. 自分のメッセージを書き換えてやり直す（Claude・Codex のみ。Orca の巻き戻しに対応したエージェントだけ）
   //    鉛筆を押すと元の文が入力欄に入るだけで、会話はまだ消さない。送信した時点で巻き戻しを確定し、書き換えた文を送る
   //    Orca の「ここに巻き戻す」ボタンは CSS で隠し、裏で使う
-  const EDIT_REV = 22
+  const EDIT_REV = 23
   if (window.__cueEdit?.rev !== EDIT_REV) { whenReady(() => {
     window.__cueEdit?.stop?.()
     const REWIND = 'button:has(> svg.lucide-history), button:has(> svg.lucide-undo-2), button:has(> svg.lucide-undo2)'
@@ -199,6 +199,11 @@
       if (edit && (!edit.ed.isConnected || !itemById(edit.root, edit.id)) && !committing) endEdit(false) // 別のタブへ移った・会話が変わった
     }
     const affectsEdit = (records) => records.some((record) => {
+      if (!affectsControls(record)) return false
+      // Reveal events refresh the pane. Keep tracking detached editors during edits.
+      return edit || !record.target.closest(ROOT)?.closest('[inert], [hidden]')
+    })
+    const affectsControls = (record) => {
       const { target, type, attributeName } = record
       if (!target || target.nodeType !== 1) return false
       if (type === 'attributes') {
@@ -213,7 +218,7 @@
       // Text and tool output can stream inside the chat without changing the composer or rewind controls.
       const parts = target.closest(CHAT) ? EDIT_PARTS : CHAT
       return affectsSelector([record], parts, false)
-    })
+    }
     let frame = null
     const mo = new MutationObserver((records) => {
       if (frame !== null || !pref('enableEditRewrite') || !affectsEdit(records)) return

@@ -1,11 +1,10 @@
   // 8. 左カラムのセッション検索に SQLite の部分一致を加える。
-  const VAULT_SEARCH_REV = 5
+  const VAULT_SEARCH_REV = 7
   if (window.__cueVaultSearch?.rev !== VAULT_SEARCH_REV) { whenReady(() => {
     window.__cueVaultSearch?.stop?.()
 
     const shellSelector = '[data-sidebar-content-shell]'
     const viewportSelector = '[data-sidebar-content-viewport]'
-    const nativeSearchSelector = 'button:has(> .lucide-search)'
     const getScopes = () => [['all', t('全て', 'All')], ['project', t('プロジェクト', 'Project')], ['workspace', t('ワークスペース', 'Workspace')]]
     const localHost = 'local'
     const hasCjk = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff60]/
@@ -171,6 +170,10 @@
       return merged.sort((a, b) => rank(b) - rank(a) || time(b) - time(a))
     }
     const highlight = (parent, text, terms) => {
+      if (!terms.length) {
+        parent.append(document.createTextNode(text))
+        return
+      }
       const pattern = new RegExp(terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'giu')
       let offset = 0
       for (const match of text.matchAll(pattern)) {
@@ -185,8 +188,7 @@
       ['antigravity-ide', ['Ag', 'Antigravity IDE']], ['opencode', ['OC', 'OpenCode']],
     ])
 
-    let mount, observer, observedShell, attachmentObserver, observedStore, unsubscribeStore
-    let discoveryTimer = null
+    let mount, watcher, observedStore, unsubscribeStore
     let stopped = false, enabled = false, nextId = 0
 
     function mountSearch(viewport, searchBlock, nativeButton) {
@@ -253,7 +255,7 @@
         const natives = new Set([nativeButton])
         if (!panel.hidden) {
           // The search button shares its navigation block with other buttons in the viewport.
-          for (let branch = nativeButton; branch !== viewport; branch = branch.parentElement) {
+          for (let branch = nativeButton; branch && branch !== viewport && branch.parentElement; branch = branch.parentElement) {
             for (const sibling of branch.parentElement.children) {
               if (sibling === branch || sibling === box || sibling === panel ||
                   sibling.matches('.pointer-events-none, [data-scrolled-under], .cue-nc-row')) continue
@@ -492,6 +494,7 @@
         nativeButton, viewport, searchBlock,
         mounted: () => box.isConnected && panel.isConnected,
         owns: (node) => box.contains(node) || panel.contains(node),
+        panelOpen: () => !panel.hidden,
         syncContext,
         sync: () => {
           syncSidebar()
@@ -511,10 +514,6 @@
       }
     }
 
-    const stopDiscovery = () => {
-      if (discoveryTimer !== null) clearInterval(discoveryTimer)
-      discoveryTimer = null
-    }
     const watchContext = () => {
       const source = window.__cueHist?.orca?.store
       if (source === observedStore) return
@@ -530,39 +529,21 @@
       })
       mount?.syncContext()
     }
-    const watchAttachment = (shell) => {
-      attachmentObserver?.disconnect()
-      if (!shell) return
-      attachmentObserver ??= new MutationObserver((records) => {
-        const current = observedShell
-        if (!current?.isConnected) scan()
-        else if (records.some(({ removedNodes }) => [...removedNodes].some((node) => node.contains(current)))) {
-          watchAttachment(current)
-        }
+    let scanFrame = null
+    const scheduleScan = () => {
+      if (scanFrame !== null || !enabled || stopped) return
+      scanFrame = requestAnimationFrame(() => {
+        scanFrame = null
+        scan()
       })
-      // A shell observer misses removal of the shell itself. Watch only its
-      // ancestors' direct children so message streaming stays outside discovery.
-      for (let parent = shell.parentElement; parent; parent = parent.parentElement) {
-        attachmentObserver.observe(parent, { childList: true })
-      }
     }
     const scan = () => {
+      if (scanFrame !== null) cancelAnimationFrame(scanFrame)
+      scanFrame = null
       if (!enabled || stopped) return
       const shell = document.querySelector(shellSelector)
-      if (shell !== observedShell) {
-        observer?.disconnect()
-        observedShell = shell
-        watchAttachment(shell)
-        if (shell) {
-          observer = new MutationObserver((records) => {
-            if (records.some((record) => !mount?.owns(record.target))) scan()
-          })
-          observer.observe(shell, { subtree: true, childList: true, attributes: true,
-            attributeFilter: ['aria-current', 'data-worktree-id'] })
-        }
-      }
       const viewport = shell?.querySelector(viewportSelector)
-      const nativeButton = viewport?.querySelector(nativeSearchSelector)
+      const nativeButton = viewport?.querySelector(sidebarSearchSelector)
       let searchBlock = nativeButton
       while (searchBlock && searchBlock.parentElement !== viewport) searchBlock = searchBlock.parentElement
       if (mount && (mount.nativeButton !== nativeButton || mount.viewport !== viewport ||
@@ -572,17 +553,33 @@
       }
       if (searchBlock && !mount) mount = mountSearch(viewport, searchBlock, nativeButton)
       else mount?.sync()
-      if (mount) {
-        stopDiscovery()
-        watchContext()
-      }
-      else if (discoveryTimer === null) discoveryTimer = setInterval(scan, 400)
+      if (mount) watchContext()
+    }
+    const ensureWatcher = () => {
+      if (watcher || !enabled || stopped) return
+      const searchMutationSelector = `${viewportSelector}, ${sidebarSearchSelector}, [data-worktree-id]`
+      watcher = watchMountedTargets(
+        () => [document.querySelector(shellSelector)],
+        shellSelector,
+        { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-current', 'data-worktree-id'] },
+        (records) => {
+          if (!mount || !mount.mounted() || mount.panelOpen()) {
+            if (records.some((record) => !mount?.owns(record.target))) scheduleScan()
+            return
+          }
+          const relevant = records.filter((record) => !mount.owns(record.target))
+          if (relevant.some((record) => record.type === 'attributes' || affectsSelector([record], searchMutationSelector, false))) {
+            scheduleScan()
+          }
+        },
+        () => scan(),
+      )
     }
     const teardown = () => {
-      stopDiscovery()
-      observer?.disconnect()
-      attachmentObserver?.disconnect()
-      observer = observedShell = attachmentObserver = null
+      if (scanFrame !== null) cancelAnimationFrame(scanFrame)
+      scanFrame = null
+      watcher?.disconnect()
+      watcher = null
       unsubscribeStore?.()
       observedStore = unsubscribeStore = null
       mount?.stop()
@@ -593,6 +590,7 @@
       if (stopped || enabled === next) return
       enabled = next
       if (!enabled) { teardown(); return }
+      ensureWatcher()
       scan()
       void window.__cueHist?.ready?.then(() => {
         if (enabled && !stopped && mount) watchContext()

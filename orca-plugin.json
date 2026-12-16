@@ -6,7 +6,7 @@
     "name": "tomate045"
   },
   "name": "Chat UI Enhance",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "description": "左サイドバーとチャット画面を整理し、会話履歴・日本語検索・発言編集・No Worktree Mode を追加します。",
   "repository": "https://github.com/tomate045/chat-ui-enhance-for-orca",
   "engines": {
@@ -22,6 +22,12 @@
         "title": "左一覧に閉じた会話を表示",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "hideArchivedSessions",
+        "title": "アーカイブを非表示",
+        "type": "boolean",
+        "default": false
       },
       {
         "key": "enableDateDividers",

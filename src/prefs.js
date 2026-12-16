@@ -1,5 +1,17 @@
   // 0. プラグイン設定の同期（取得できない環境では各設定の既定値を使う）
-  const PREFS_REV = 11
+  const PREFS_REV = 12
+  const PREF_DEFAULTS = {
+    enableEditRewrite: true,
+    enableLeftHistory: true,
+    hideArchivedSessions: false,
+    enableDateDividers: true,
+    enableStatusDismiss: true,
+    enableHoverActions: true,
+    enableUsageFormat: true,
+    enableJapaneseSearch: true,
+    enableNewChatQuickLaunch: false,
+    enableNoWorktreeMode: true,
+  }
   if (window.__cuePrefs?.rev !== PREFS_REV) {
     if (window.__cuePrefs) {
       window.__cuePrefs.stop?.()
@@ -9,23 +21,15 @@
         delete window[name]
       }
     }
-    const DEFAULTS = {
-      enableEditRewrite: true,
-      enableLeftHistory: true,
-      enableDateDividers: true,
-      enableStatusDismiss: true,
-      enableHoverActions: true,
-      enableUsageFormat: true,
-      enableJapaneseSearch: true,
-      enableNewChatQuickLaunch: false,
-      enableNoWorktreeMode: true,
-    }
+    const DEFAULTS = PREF_DEFAULTS
     const PLUGIN_ID = 'chat-ui-enhance'
-    const FALLBACK_KEYS = ['tomate045.chat-ui-enhance', 'personal.chat-ui-enhance', 'local.chat-ui-enhance']
+    const FALLBACK_KEYS = ['tomate045.chat-ui-enhance']
     const values = { ...DEFAULTS }
     const listeners = new Set()
     let prefsStopped = false, pendingSync = null
-    let resolvedPluginKey = typeof moduleContext !== 'undefined' && moduleContext?.pluginKey?.endsWith('.' + PLUGIN_ID) ? moduleContext.pluginKey : null
+    const resolvedPluginKey = typeof moduleContext !== 'undefined' && moduleContext?.pluginKey?.endsWith('.' + PLUGIN_ID)
+      ? moduleContext.pluginKey
+      : FALLBACK_KEYS[0]
     const getPref = (key) => values[key] !== false
     const applyRootFlags = () => {
       document.documentElement?.classList.toggle('cue-no-hover-actions', !getPref('enableHoverActions'))
@@ -35,41 +39,14 @@
       applyRootFlags()
       for (const fn of listeners) { try { fn() } catch {} }
     }
-    const resolvePluginKey = async () => {
-      if (resolvedPluginKey) return resolvedPluginKey
-      const listFn = window.api?.plugins?.list
-      if (typeof listFn === 'function') {
-        try {
-          const listed = await listFn()
-          const items = Array.isArray(listed) ? listed : Array.isArray(listed?.plugins) ? listed.plugins : []
-          const matches = items
-            .map((p) => (typeof p?.pluginKey === 'string' ? p.pluginKey : ''))
-            .filter((k) => k === PLUGIN_ID || k.endsWith('.' + PLUGIN_ID))
-          if (matches.length > 0) {
-            resolvedPluginKey = matches.find((k) => k === FALLBACK_KEYS[0]) || matches[0]
-            return resolvedPluginKey
-          }
-        } catch {}
-      }
-      return null
-    }
+    const resolvePluginKey = async () => resolvedPluginKey
     const readSettings = async () => {
-      const discovered = await resolvePluginKey()
-      const candidates = discovered ? [discovered] : FALLBACK_KEYS
-      for (const pluginKey of candidates) {
-        try {
-          const raw = await window.UIRuntime.settings.get(pluginKey)
-          if (raw && typeof raw === 'object') {
-            if (!resolvedPluginKey && (Object.keys(raw).length > 0 || pluginKey === candidates[candidates.length - 1])) {
-              resolvedPluginKey = pluginKey
-            }
-            if (discovered || Object.keys(raw).length > 0 || pluginKey === candidates[candidates.length - 1]) {
-              return raw
-            }
-          }
-        } catch {}
+      try {
+        const raw = await window.UIRuntime.settings.get(resolvedPluginKey)
+        return raw && typeof raw === 'object' ? raw : null
+      } catch {
+        return null
       }
-      return null
     }
     const syncPrefs = () => {
       if (pendingSync) return pendingSync
@@ -129,7 +106,9 @@
       },
     }
   }
-  const pref = (key) => key === 'enableNewChatQuickLaunch'
-    ? window.__cuePrefs?.get?.(key) === true : window.__cuePrefs?.get?.(key) !== false
+  const pref = (key) => {
+    const val = window.__cuePrefs?.get?.(key)
+    return typeof val === 'boolean' ? val : PREF_DEFAULTS[key] !== false
+  }
   const onPrefChange = (fn) => window.__cuePrefs?.onChange?.(fn) || (() => {})
 

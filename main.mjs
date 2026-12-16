@@ -9,11 +9,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const MODULE_VERSION = '2.3.1'
 // Orca installs workers under plugins/<registered key>/<content hash>/.
 // Git installs can use the repository owner instead of the manifest publisher.
-function registeredKey(root) {
-  const { id, publisher } = JSON.parse(fs.readFileSync(path.join(root, 'orca-plugin.json'), 'utf8'))
+function readManifest(root) {
+  return JSON.parse(fs.readFileSync(path.join(root, 'orca-plugin.json'), 'utf8'))
+}
+function registeredKey(root, manifest = readManifest(root)) {
+  const { id, publisher } = manifest
   const parent = path.dirname(root)
   const key = path.basename(parent)
   if (path.basename(path.dirname(parent)) === 'plugins' &&
@@ -21,8 +23,11 @@ function registeredKey(root) {
       key.endsWith('.' + id) && key.length > id.length + 1) return key
   return publisher + '.' + id
 }
-const PLUGIN_KEY = registeredKey(path.dirname(fileURLToPath(import.meta.url)))
-const SRC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets')
+const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url))
+const MANIFEST = readManifest(ROOT_DIR)
+const MODULE_VERSION = String(MANIFEST.version || '0.0.0')
+const PLUGIN_KEY = registeredKey(ROOT_DIR, MANIFEST)
+const SRC_DIR = path.join(ROOT_DIR, 'assets')
 
 // Orca のインストール先（Orca.exe のあるフォルダ）
 export function orcaDir() {
@@ -354,7 +359,6 @@ export async function toggleProjectWorktrees(orca, options = {}) {
 }
 
 const COMPAT_FINGERPRINT_KEY = 'compat.okAssetsFingerprint'
-const AUTO_RESTORE_SETTING = 'autoRestoreOnCompatFailure'
 const CRITICAL_COMPAT_TOKENS = [
   'launchAgentInNewTabWithOutcome',
   'agentSession.modelCatalog',
@@ -425,8 +429,7 @@ export default async function activate(orca) {
   let compat = { ok: true, skipped: true, fingerprint: '', missing: [] }
   try {
     const dir = orcaDir()
-    const autoRestoreSetting = await orca.settings?.get?.(AUTO_RESTORE_SETTING).catch(() => undefined)
-    autoRestore = autoRestoreSetting !== false && process.env.CUE_NO_AUTO_RESTORE !== '1'
+    autoRestore = process.env.CUE_NO_AUTO_RESTORE !== '1'
     const prevFp = await orca.storage?.get?.(COMPAT_FINGERPRINT_KEY).catch(() => null)
     compat = checkOrcaCompat(dir, { previousFingerprint: typeof prevFp === 'string' ? prevFp : '' })
     if (!compat.ok && autoRestore) {
@@ -468,9 +471,6 @@ export default async function activate(orca) {
         msg(`理由: ${restoreStatus} / 未検出: ${missingList}。クリックで閉じる`,
           `Reason: ${restoreStatus} / Missing: ${missingList}. Click to dismiss`))
     }
-  } else if (result === 'patched') {
-    await showNotice(orca, msg('Chat UI Enhance: 再起動で反映', 'Chat UI Enhance: Restart to apply'),
-      msg('左下の歯車から Orca を再起動してください。', 'Restart Orca from the Settings button at the bottom left.'))
   } else if (result !== 'ok') {
     await showNotice(orca, msg('Chat UI Enhance: 入れられませんでした', 'Chat UI Enhance: Could not apply'),
       msg(`理由: ${result}。Orca を管理者権限が必要な場所に入れている場合は、ユーザー用の場所に入れ直してください。クリックで閉じる`,
