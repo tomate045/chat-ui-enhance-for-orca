@@ -110,7 +110,8 @@
       const detectedInventory = fnWith(detectExports, (v) => v.length === 2, /\bids\s*:\s*null/, /[`'"]unresolved[`'"]/)
         || (detectedIdsFallback ? (context, wid) => ({ ids: detectedIdsFallback(context, wid) ?? null }) : null)
       const detect = fnWith(detectExports, (v) => v.length === 2, /Promise\.resolve\(\[\]\)/, (v, s) => !/listSessions/.test(s))
-      const preferences = fnWith(prefExports, (v) => v.length === 2, /\bworktreeId\b/, /\bkind\s*:/, (v, s) => !/JSON\.stringify/.test(s))
+      // The host selector also returns {kind, worktreeId}. Preferences delegates with that object.
+      const preferences = fnWith(prefExports, (v) => v.length === 2, /\breturn\s+[\w$]+\(\s*[\w$]+\s*,\s*\{\s*kind\s*:/, /\bworktreeId\b/, (v, s) => !/JSON\.stringify/.test(s))
       const available = fnWith(availabilityExports, /\bexecutionHostId\b/, /\.filter\(/, /\bnew Set\b/)
       const programStatus = fnWith(availabilityExports, /\bprogram\s*:/, /\bchatEligibility\s*:/, /\bcatalogReady\s*:/)
       const availabilityTarget = fnWith(availabilityExports, /\bowner\s*:/, /\.worktreeId\b/, /[`'"]ssh:[`'"]/)
