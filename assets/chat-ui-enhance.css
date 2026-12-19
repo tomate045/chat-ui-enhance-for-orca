@@ -1070,7 +1070,7 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 }
 .cue-date-sep:is(:hover, :focus-visible)::before { opacity: 1; }
 .cue-date-sep.cue-bucket-folded::before { transform: rotate(-90deg); }
-.cue-archive-sep { margin-top: var(--cue-space-sm); padding-top: var(--cue-space-xs); border-top: 1px solid var(--cue-hair, var(--border)); border-radius: 0 0 var(--cue-radius-sm) var(--cue-radius-sm); }
+.cue-archive-sep { margin-top: var(--cue-space-sm); }
 .cue-archived-row { opacity: .68; }
 .cue-archived-row:is(:hover, :focus-within) { opacity: 1; }
 .cue-bucket-hidden, .cue-archived-hidden { display: none !important; }
@@ -1585,6 +1585,86 @@ mark.cue-vs-hl {
 .cue-home-tab-close:focus-visible { box-shadow: var(--cue-focus); color: var(--foreground); }
 .cue-home-tab[data-busy="true"] .cue-home-tab-close { visibility: hidden; pointer-events: none; }
 @media (forced-colors: active) { .cue-home-tab { outline: 1px solid Highlight; } }
+
+/* 10. プロジェクト横断タブバー（enableGlobalTabs） */
+html.cue-global-tabs .titlebar #titlebar-tabs:has(> .cue-gt-bar) {
+  display: flex !important; align-items: center !important; min-width: 0 !important;
+  flex: 1 1 auto !important; overflow: hidden !important; padding-inline: var(--cue-space-sm);
+}
+html.cue-global-tabs .titlebar #titlebar-tabs:has(> .cue-gt-bar) > [data-tab-group-strip-id] {
+  display: none !important;
+}
+html.cue-global-tabs [data-tab-group-strip-id]:has(> .cue-gt-bar) > :not(.cue-gt-bar):has(.terminal-tab-strip) {
+  display: none !important;
+}
+.cue-gt-bar {
+  display: flex; align-items: center; gap: var(--cue-gap-row);
+  min-width: 0; max-width: 100%; height: 100%; flex: 1 1 auto;
+  overflow: hidden; padding-inline: var(--cue-space-sm);
+}
+.cue-gt-strip {
+  display: flex; align-items: center; gap: var(--cue-gap-row);
+  min-width: 0; max-width: 100%; height: 100%; flex: 0 1 auto;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+}
+.cue-gt-strip::-webkit-scrollbar { display: none; }
+.cue-gt-tab {
+  box-sizing: border-box; flex: 0 1 220px; min-width: 100px; max-width: 220px; height: var(--cue-h-icon);
+  display: inline-flex; align-items: center; gap: var(--cue-space-sm); padding: 0 6px 0 var(--cue-inset);
+  border: 0; border-radius: var(--cue-radius-md); background: transparent;
+  color: var(--cue-fg-muted); font-size: var(--cue-text-body); font-weight: 400; line-height: normal; letter-spacing: 0.01em;
+  -webkit-app-region: no-drag; user-select: none; cursor: pointer; outline: none;
+  transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease);
+}
+.cue-gt-tab:hover { background: var(--cue-fill-hover); color: var(--foreground); }
+.cue-gt-tab:focus-visible { box-shadow: var(--cue-focus); color: var(--foreground); }
+.cue-gt-tab[data-active="true"] {
+  background: var(--cue-paper); box-shadow: var(--cue-shadow-lift);
+  color: var(--foreground); font-weight: 500;
+}
+.cue-gt-strip:has(.cue-home-tab) .cue-gt-tab[data-active="true"] {
+  background: transparent; box-shadow: none; color: var(--cue-fg-muted); font-weight: 400;
+}
+.cue-gt-strip:has(.cue-home-tab) .cue-gt-tab[data-active="true"]:hover {
+  background: var(--cue-fill-hover); color: var(--foreground);
+}
+.cue-gt-icon {
+  flex: none; width: var(--cue-glyph-sm); height: var(--cue-glyph-sm);
+  display: inline-flex; align-items: center; justify-content: center; color: var(--cue-fg-muted);
+}
+.cue-gt-icon :is(svg, img) { width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); object-fit: contain; }
+.cue-gt-dot {
+  flex: none; width: 6px; height: 6px; border-radius: 999px; background: var(--cue-fg-muted);
+}
+.cue-gt-dot[hidden] { display: none; }
+.cue-gt-dot[data-status="working"] { background: #3b82f6; }
+.cue-gt-dot[data-status="unread"] { background: #22c55e; }
+.cue-gt-dot[data-status="failed"], .cue-gt-dot[data-status="interrupted"] { background: #ef4444; }
+.cue-gt-title {
+  flex: 1 1 auto; min-width: 0; overflow-x: clip; overflow-y: visible;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.cue-gt-close {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; margin: 0; padding: 0; border: 0; border-radius: var(--cue-radius-xs);
+  background: transparent; color: var(--cue-fg-muted); -webkit-app-region: no-drag; cursor: pointer; outline: none;
+  opacity: 0; transition: opacity var(--cue-ease), background-color var(--cue-ease), color var(--cue-ease);
+}
+.cue-gt-tab:is(:hover, :focus-within, [data-active="true"]) .cue-gt-close { opacity: 1; }
+.cue-gt-close svg { width: 12px; height: 12px; flex: none; stroke-width: 1.75; pointer-events: none; }
+.cue-gt-close:hover { background: var(--cue-fill-press); color: var(--foreground); }
+.cue-gt-close:focus-visible { box-shadow: var(--cue-focus); color: var(--foreground); opacity: 1; }
+.cue-gt-add {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: var(--cue-h-icon); height: var(--cue-h-icon); margin: 0; padding: 0;
+  border: 0; border-radius: var(--cue-radius-md); background: transparent;
+  color: var(--cue-fg-muted); -webkit-app-region: no-drag; cursor: pointer; outline: none;
+  transition: background-color var(--cue-ease), color var(--cue-ease);
+}
+.cue-gt-add[hidden] { display: none; }
+.cue-gt-add:hover { background: var(--cue-fill-hover); color: var(--foreground); }
+.cue-gt-add:focus-visible { box-shadow: var(--cue-focus); color: var(--foreground); }
+@media (forced-colors: active) { .cue-gt-tab[data-active="true"] { outline: 1px solid Highlight; } }
 
 /* ---------- モーション（軽快セット: CSS だけ） ----------
    出るときは速く出て柔らかく止まる（--cue-ease-out）。動かすのは opacity と transform だけで、高さ・幅・余白は動かさない。

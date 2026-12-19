@@ -1,7 +1,18 @@
+export default function mountSearch({
+  features,
+  resources,
+  whenReady,
+  pref,
+  onPrefChange,
+  sidebarSearchSelector,
+  notify,
+  affectsSelector,
+  watchMountedTargets,
+  uiLang,
+  t,
+}) {
   // 8. 左カラムのセッション検索に SQLite の部分一致を加える。
-  const VAULT_SEARCH_REV = 7
-  if (window.__cueVaultSearch?.rev !== VAULT_SEARCH_REV) { whenReady(() => {
-    window.__cueVaultSearch?.stop?.()
+  whenReady(() => {
 
     const shellSelector = '[data-sidebar-content-shell]'
     const viewportSelector = '[data-sidebar-content-viewport]'
@@ -9,7 +20,7 @@
     const localHost = 'local'
     const hasCjk = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff60]/
     const formatDate = (date) => new Intl.DateTimeFormat(uiLang() === 'ja' ? 'ja-JP' : 'en-US', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
-    const state = () => window.__cueHist?.orca?.store?.getState?.()
+    const state = () => features.history?.orca?.store?.getState?.()
     const pathKey = (value) => (value || '').replace(/\\/g, '/').replace(/(.)\/+$/, '$1').toLowerCase()
     const hostOf = (entry) => entry.executionHostId || entry.hostId || localHost
     const append = (parent, tag, className, content) => {
@@ -111,20 +122,16 @@
       if (!hasCjk.test(query) || (executionHostScope !== 'all' && executionHostScope !== localHost) ||
           (scope !== 'all' && !scopePaths.length)) return
       if (!plugins?.invokeCommand) return null
-      const prefs = window.__cuePrefs
-      if (!prefs?.pluginKey?.()) await prefs?.sync?.()
-      const key = prefs?.pluginKey?.() || await prefs?.resolvePluginKey?.()
-      const candidates = [...new Set([key, ...(prefs?.fallbackPluginKeys?.() || [])].filter(Boolean))]
-      for (const pluginKey of candidates) {
-        if (!current()) return
-        try {
-          const reply = await window.UIRuntime.invoke(pluginKey, 'search-cjk-sessions', { query, scopePaths, limit: 50 }, 10000)
-          // The plugin command bridge returns the handler's result.
-          if (typeof reply?.ok === 'boolean' && Array.isArray(reply.hits)) {
-            return reply.ok ? reply.hits.map((hit) => ({ ...hit, executionHostId: localHost, fromSqlite: true })) : null
-          }
-        } catch {}
-      }
+      const prefs = features.prefs
+      const pluginKey = prefs?.pluginKey?.()
+      if (!pluginKey || !current()) return null
+      try {
+        const reply = await window.UIRuntime.invoke(pluginKey, 'search-cjk-sessions', { query, scopePaths, limit: 50 }, 10000)
+        // The plugin command bridge returns the handler's result.
+        if (typeof reply?.ok === 'boolean' && Array.isArray(reply.hits)) {
+          return reply.ok ? reply.hits.map((hit) => ({ ...hit, executionHostId: localHost, fromSqlite: true })) : null
+        }
+      } catch {}
       return null
     }
 
@@ -192,7 +199,7 @@
     let stopped = false, enabled = false, nextId = 0
 
     function mountSearch(viewport, searchBlock, nativeButton) {
-      const listeners = new AbortController()
+      const listeners = resources.controller()
       const { signal } = listeners
       const id = 'cue-vs-list-' + ++nextId
       const box = append(null, 'div', 'cue-vs-box')
@@ -311,7 +318,7 @@
           }
           if (!active) return
           if (structured) {
-            const orca = window.__cueHist?.orca
+            const orca = features.history?.orca
             const initial = state()
             let result
             const status = await orca?.open?.(structured, {
@@ -406,7 +413,7 @@
         query = nextQuery
         contextKey = nextKey
         const request = ++reqId
-        clearTimeout(timer)
+        resources.clear(timer)
         panel.hidden = !query
         input.setAttribute('aria-expanded', String(Boolean(query)))
         syncSidebar()
@@ -428,7 +435,7 @@
           searchNative(nextQuery, context).then((hits) => complete(0, hits), () => complete(0, null))
           searchSqlite(nextQuery, context, current).then((hits) => complete(1, hits), () => complete(1, null))
         }
-        if (delay) timer = setTimeout(run, delay)
+        if (delay) timer = resources.timeout(run, delay)
         else run()
       }
       const clearQuery = () => {
@@ -444,17 +451,17 @@
           updateSearch(0)
         }
       }
-      input.addEventListener('input', (event) => {
+      resources.listen(input, 'input', (event) => {
         if (!composing && !event.isComposing) updateSearch(180)
       }, { signal })
-      input.addEventListener('compositionstart', () => { composing = true }, { signal })
-      input.addEventListener('compositionend', () => { composing = false; updateSearch(180) }, { signal })
-      clear.addEventListener('click', clearQuery, { signal })
-      scopeGroup.addEventListener('click', (event) => {
+      resources.listen(input, 'compositionstart', () => { composing = true }, { signal })
+      resources.listen(input, 'compositionend', () => { composing = false; updateSearch(180) }, { signal })
+      resources.listen(clear, 'click', clearQuery, { signal })
+      resources.listen(scopeGroup, 'click', (event) => {
         const button = event.target.closest('.cue-vs-scope-btn')
         if (button) setScope(button)
       }, { signal })
-      results.addEventListener('click', (event) => {
+      resources.listen(results, 'click', (event) => {
         const row = event.target.closest('.cue-vs-row')
         if (!row) return
         selectRow(Number(row.dataset.index))
@@ -484,14 +491,14 @@
         event.preventDefault()
         event.stopPropagation()
       }
-      box.addEventListener('keydown', onKey, { signal })
-      panel.addEventListener('keydown', onKey, { signal })
+      resources.listen(box, 'keydown', onKey, { signal })
+      resources.listen(panel, 'keydown', onKey, { signal })
       const transferFocus = document.activeElement === nativeButton
       updateSearch(0)
       if (transferFocus) input.focus()
       const syncContext = () => { if (query && scope !== 'all' && !composing) updateSearch(0) }
       return {
-        nativeButton, viewport, searchBlock,
+        nativeButton, viewport, searchBlock, box, panel,
         mounted: () => box.isConnected && panel.isConnected,
         owns: (node) => box.contains(node) || panel.contains(node),
         panelOpen: () => !panel.hidden,
@@ -503,7 +510,7 @@
         stop: () => {
           active = false
           reqId++
-          clearTimeout(timer)
+          resources.clear(timer)
           listeners.abort()
           const transfer = box.contains(document.activeElement) || panel.contains(document.activeElement)
           box.remove()
@@ -515,7 +522,7 @@
     }
 
     const watchContext = () => {
-      const source = window.__cueHist?.orca?.store
+      const source = features.history?.orca?.store
       if (source === observedStore) return
       unsubscribeStore?.()
       observedStore = source
@@ -532,13 +539,26 @@
     let scanFrame = null
     const scheduleScan = () => {
       if (scanFrame !== null || !enabled || stopped) return
-      scanFrame = requestAnimationFrame(() => {
+      scanFrame = resources.frame(() => {
         scanFrame = null
         scan()
       })
     }
+    const cleanupOrphans = (keepMount = null) => {
+      for (const el of document.querySelectorAll('.cue-vs-box')) {
+        if (!keepMount || el !== keepMount.box) el.remove()
+      }
+      for (const el of document.querySelectorAll('.cue-vs-panel')) {
+        if (!keepMount || el !== keepMount.panel) el.remove()
+      }
+      if (!keepMount) {
+        for (const el of document.querySelectorAll('.cue-vs-native-hidden')) {
+          el.classList.remove('cue-vs-native-hidden')
+        }
+      }
+    }
     const scan = () => {
-      if (scanFrame !== null) cancelAnimationFrame(scanFrame)
+      if (scanFrame !== null) resources.cancelFrame(scanFrame)
       scanFrame = null
       if (!enabled || stopped) return
       const shell = document.querySelector(shellSelector)
@@ -551,6 +571,7 @@
         mount.stop()
         mount = null
       }
+      cleanupOrphans(mount)
       if (searchBlock && !mount) mount = mountSearch(viewport, searchBlock, nativeButton)
       else mount?.sync()
       if (mount) watchContext()
@@ -576,7 +597,7 @@
       )
     }
     const teardown = () => {
-      if (scanFrame !== null) cancelAnimationFrame(scanFrame)
+      if (scanFrame !== null) resources.cancelFrame(scanFrame)
       scanFrame = null
       watcher?.disconnect()
       watcher = null
@@ -584,7 +605,9 @@
       observedStore = unsubscribeStore = null
       mount?.stop()
       mount = null
+      cleanupOrphans(null)
     }
+    cleanupOrphans(null)
     const applyPref = () => {
       const next = pref('enableJapaneseSearch')
       if (stopped || enabled === next) return
@@ -592,20 +615,20 @@
       if (!enabled) { teardown(); return }
       ensureWatcher()
       scan()
-      void window.__cueHist?.ready?.then(() => {
+      void features.history?.ready?.then(() => {
         if (enabled && !stopped && mount) watchContext()
       })
     }
     const unsubscribe = onPrefChange(applyPref)
-    window.__cueVaultSearch = {
-      rev: VAULT_SEARCH_REV,
+    features.vaultSearch = {
       stop: () => {
         stopped = true
         unsubscribe()
         teardown()
       },
     }
-    const prefsReady = window.__cuePrefs?.ready
+    const prefsReady = features.prefs?.ready
     if (prefsReady) void Promise.resolve(prefsReady).then(applyPref, applyPref)
     else applyPref()
-  }) }
+  })
+}

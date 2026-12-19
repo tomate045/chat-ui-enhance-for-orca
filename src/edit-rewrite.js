@@ -1,16 +1,27 @@
+export default function mountEdit({
+  features,
+  resources,
+  whenReady,
+  pref,
+  onPrefChange,
+  sleep,
+  waitFor,
+  notify,
+  affectsSelector,
+  fiberPropsOf,
+  t,
+}) {
   // 3. 自分のメッセージを書き換えてやり直す（Claude・Codex のみ。Orca の巻き戻しに対応したエージェントだけ）
   //    鉛筆を押すと元の文が入力欄に入るだけで、会話はまだ消さない。送信した時点で巻き戻しを確定し、書き換えた文を送る
   //    Orca の「ここに巻き戻す」ボタンは CSS で隠し、裏で使う
-  const EDIT_REV = 23
-  if (window.__cueEdit?.rev !== EDIT_REV) { whenReady(() => {
-    window.__cueEdit?.stop?.()
-    const REWIND = 'button:has(> svg.lucide-history), button:has(> svg.lucide-undo-2), button:has(> svg.lucide-undo2)'
+  whenReady(() => {
+    const REWIND = 'button:has(> svg.lucide-history)'
     const ITEM = '[data-native-chat-rewind-item]'
     const EDITOR = '[data-native-chat-prompt-editor]'
     const ROOT = '[data-native-chat-root]'
     const COMPOSER = '[data-native-chat-composer-scope]'
     const CHAT = `${ROOT}, ${ITEM}, ${COMPOSER}`
-    const EDIT_PARTS = `${CHAT}, ${EDITOR}, svg.lucide-history, svg.lucide-undo-2, svg.lucide-undo2`
+    const EDIT_PARTS = `${CHAT}, ${EDITOR}, svg.lucide-history`
     const PENCIL = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-pencil size-3.5" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>'
     const LABEL = () => t('書き換えてやり直す', 'Edit and resend')
     const editTarget = (item) => {
@@ -143,9 +154,9 @@
       commit()
     }
     const onEsc = (ev) => { if (edit && ev.key === 'Escape' && ev.target instanceof Element && ev.target.closest(EDITOR) === edit.ed) endEdit(true) }
-    document.addEventListener('keydown', onKey, true)
-    document.addEventListener('keydown', onEsc, true)
-    document.addEventListener('click', onClick, true)
+    resources.listen(document, 'keydown', onKey, true)
+    resources.listen(document, 'keydown', onEsc, true)
+    resources.listen(document, 'click', onClick, true)
 
     const cleanupDom = () => {
       document.querySelectorAll('.cue-edit, .cue-editbar').forEach((el) => el.remove())
@@ -177,7 +188,7 @@
           btn.setAttribute('aria-label', label)
           btn.title = label
           btn.innerHTML = PENCIL
-          btn.addEventListener('click', (e) => {
+          resources.listen(btn, 'click', (e) => {
             e.preventDefault(); e.stopPropagation()
             const item = btn.closest(ITEM)
             if (item) startEdit(item)
@@ -220,9 +231,9 @@
       return affectsSelector([record], parts, false)
     }
     let frame = null
-    const mo = new MutationObserver((records) => {
+    const mo = resources.observer((records) => {
       if (frame !== null || !pref('enableEditRewrite') || !affectsEdit(records)) return
-      frame = requestAnimationFrame(() => { frame = null; decorate() })
+      frame = resources.frame(() => { frame = null; decorate() })
     })
     mo.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['disabled', 'aria-disabled', 'data-native-chat-composer-scope', 'data-native-chat-message-id', 'hidden', 'inert'] })
@@ -233,11 +244,11 @@
         try { endEdit(true) } finally { cleanupDom() }
       }
     })
-    window.__cueEdit = { rev: EDIT_REV, stop: () => {
+    features.edit = { stop: () => {
       editStopped = true
       unsubEditPref()
       mo.disconnect()
-      if (frame !== null) cancelAnimationFrame(frame)
+      if (frame !== null) resources.cancelFrame(frame)
       try { endEdit(true) } finally {
         document.removeEventListener('keydown', onKey, true)
         document.removeEventListener('keydown', onEsc, true)
@@ -245,4 +256,5 @@
         cleanupDom()
       }
     } }
-  }) }
+  })
+}

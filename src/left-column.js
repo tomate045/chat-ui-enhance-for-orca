@@ -1,3 +1,21 @@
+export default function mountHistory({
+  features,
+  resources,
+  whenReady,
+  pref,
+  onPrefChange,
+  waitFor,
+  exitAnimation,
+  dismiss,
+  notify,
+  affectsSelector,
+  watchMountedTargets,
+  fiberPropsOf,
+  uiLang,
+  t,
+  recordError,
+  syncFlatRepoClasses,
+}) {
   // 4. 左の一覧に、閉じた会話も並べる（ChatGPT・Claude のように、開いているタブかどうかに関係なく全部出す）
   //    会話は「ワークツリー + セッション ID」で扱う。題名は表示にだけ使う。
   //      - 会話の一覧：Orca の履歴（window.api.aiVault.listSessions）
@@ -10,10 +28,7 @@
   //      b) Orca の一覧が行だけの形 → その一覧の中
   //      c) Orca の一覧が無い（開いている会話が 0 件）→ 自前の一覧。開閉は直前の Orca の一覧の状態を引き継ぐ
   //    並びは最後に使った順。開いている会話（Orca の行）も同じ順に並べ替える（CSS の order）
-  const HIST_REV = 54
-  if (window.__cueHist?.rev !== HIST_REV) { whenReady(() => {
-    const previousHistory = window.__cueHist
-    previousHistory?.stop?.()
+  whenReady(() => {
     const store = {
       get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v) } catch (e) { return d } },
       set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} },
@@ -65,66 +80,6 @@
       setOrder(item, order)
     }
 
-    // Orca の modulepreload から、チャンクのハッシュや短縮 export 名に依存せず探す。
-    const pickUniqueExport = (modules, pred) => {
-      const hits = new Set()
-      for (const m of modules) {
-        for (const v of Object.values(m)) {
-          try { if (pred(v)) hits.add(v) } catch {}
-        }
-      }
-      return hits.size === 1 ? hits.values().next().value : null
-    }
-    const pickUnique = (modules, pred) => pickUniqueExport(modules, (v) =>
-      typeof v === 'function' && pred(v, Function.prototype.toString.call(v)))
-    const pickStore = (modules) => pickUniqueExport(modules, (v) =>
-      typeof v?.getState === 'function' && 'unifiedTabsByWorktree' in v.getState())
-    const isHistoryOpener = (v, s) =>
-      v.length === 2 && /kind\s*:\s*[`'"]history[`'"]/.test(s) && /\bstructuredSession\s*:/.test(s)
-    const isCapabilityCheck = (v, s) =>
-      v.length >= 2 && /\{\s*supported\s*:/.test(s) && /\[0\]/.test(s) && !/\bruntimeId\s*:/.test(s)
-    const isSessionRpc = (v, s) => v.length === 3 && /agentSession\.rewind/.test(s) && /timeoutMs/.test(s)
-    const isCurrentRevision = (v, s) =>
-      v.length === 1 && /\.revision\b/.test(s) && /kind\s*:\s*[`'"]environment[`'"]/.test(s) && /\benvironmentId\s*:/.test(s)
-    const resolveSessionAdapter = (rpcMods, repoMods) => ({
-      currentRevision: pickUnique(rpcMods, isCurrentRevision),
-      matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /for\s*\(\s*;[^;]*\.has\([^;]*&&\s*![\w$]+\.has\(/.test(s) && /\.add\(/.test(s) && /\.get\(/.test(s)) || pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
-      hasCapability: pickUnique(rpcMods, isCapabilityCheck),
-      callRpc: pickUnique(repoMods, isSessionRpc),
-    })
-    const buildSessionOps = (adapter) => {
-      if (!adapter || ['currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].some((k) => typeof adapter[k] !== 'function')) {
-        return { deleteSession: null, renameSession: null }
-      }
-      const resolveTarget = typeof adapter.resolveTarget === 'function' ? adapter.resolveTarget : resolveRuntimeTarget
-      const resolveRemoteOptions = async (target, session, capability) => {
-        if (target.kind !== 'environment') return undefined
-        const environmentId = target.environmentId
-        const revision = session.pairingRevision === undefined
-          ? adapter.currentRevision(environmentId) : adapter.matchRevision(environmentId, session.pairingRevision)
-        if (revision === undefined) throw new Error('host-unavailable')
-        if (capability && !await adapter.hasCapability(environmentId, capability)) throw new Error('host-unavailable')
-        return { expectedEnvironmentPairingRevision: revision }
-      }
-      return {
-        deleteSession: async (session) => {
-          if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-          const target = resolveTarget(session.hostId)
-          if (!target) throw new Error('host-unavailable')
-          const options = await resolveRemoteOptions(target, session, 'agentSession.delete.v1')
-          return adapter.callRpc(target, 'agentSession.delete', { sessionId: session.id }, options)
-        },
-        renameSession: async (session, name) => {
-          const trimmed = typeof name === 'string' ? name.trim() : ''
-          if (!trimmed) throw new Error('empty-name')
-          if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-          const target = resolveTarget(session.hostId)
-          if (!target) throw new Error('host-unavailable')
-          const options = await resolveRemoteOptions(target, session, null)
-          return adapter.callRpc(target, 'agentSession.rename', { sessionId: session.id, name: trimmed }, options)
-        },
-      }
-    }
     const orca = { store: null, open: null, deleteSession: null, renameSession: null }
     const diagnostics = {
       mode: 'pending',
@@ -156,39 +111,103 @@
         })
       }
     }
+    const invokeWorker = async (args, isCurrent = () => true) => {
+      const key = features.prefs?.pluginKey?.()
+      if (!key || !isCurrent()) return null
+      let timer
+      try {
+        return await Promise.race([
+          window.UIRuntime.invoke(key, 'search-cjk-sessions', args, 3000),
+          new Promise(resolve => { timer = resources.timeout(() => resolve(null), 3000, () => resolve(null)) }),
+        ])
+      } catch {
+        return null
+      } finally {
+        resources.clear(timer)
+      }
+    }
     const loadOrca = async () => {
       let adapter = null
       if (window.__cueTestOrca) {
         Object.assign(orca, window.__cueTestOrca)
         if (window.__cueTestOrca.deleteAdapter) {
           adapter = window.__cueTestOrca.deleteAdapter
-          Object.assign(orca, buildSessionOps(adapter))
+          Object.assign(orca, window.UIRuntime.orca.buildSessionOps(adapter))
         }
         updateDiagnostics(adapter, false)
         return
       }
-      const hrefs = preloadedUrls()
-      const loadOr = (primary, fallback) => importPreloadedOr(hrefs, primary, fallback)
-      const [storeMods, openMods, rpcMods, repoMods] = await Promise.all([
-        importPreloadedBy(hrefs, /\/client-[^/]+\.js$/),
-        loadOr(/\/open-existing-structured-session-[^/]+\.js$/, /\/App-[^/]+\.js$/),
-        loadOr(/\/runtime-rpc-call-(?!queue-)[^/]+\.js$/, /\/client-[^/]+\.js$/),
-        loadOr(/\/repo-removal-[^/]+\.js$/, /\/client-[^/]+\.js$/),
-      ])
-      orca.store = workspaceStore() || pickStore(storeMods)
-      orca.open = pickUnique(openMods, isHistoryOpener)
-      adapter = resolveSessionAdapter(rpcMods, repoMods)
-      Object.assign(orca, buildSessionOps(adapter))
-      updateDiagnostics(adapter, hrefs.length > 0)
+      const host = await window.UIRuntime.orca.loadHistory(invokeWorker)
+      orca.store = host.store
+      orca.open = host.open
+      adapter = host.adapter
+      Object.assign(orca, window.UIRuntime.orca.buildSessionOps(adapter))
+      updateDiagnostics(adapter, host.hasPreloads)
     }
-    // 開いている会話タブ（tab id -> { sid, wid }）
+    // 開いている会話タブ（tab id -> { sid, wid, title, agent, hostId }）
     const agentTabs = (tabGroups = readOrcaState()?.unifiedTabsByWorktree) => {
       const m = new Map()
       for (const [wid, list] of Object.entries(tabGroups || {})) {
         if (!Array.isArray(list)) continue
-        for (const t of list) if (t && t.contentType === 'agent-session' && t.entityId) m.set(t.id, { sid: t.entityId, wid: t.worktreeId || wid })
+        for (const t of list) {
+          if (t && t.contentType === 'agent-session' && t.entityId) {
+            const title = (t.customLabel || t.title || '').trim()
+            const agent = t.agentSessionAgent || t.agent || ''
+            m.set(t.id, { sid: t.entityId, wid: t.worktreeId || wid, title, agent, hostId: t.executionHostId })
+          }
+        }
       }
       return m
+    }
+    const normalizeWorkspaceId = (id) => typeof id === 'string' ? id.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : ''
+    const sameWorkspaceId = (a, b) => a === b || (Boolean(a && b) && normalizeWorkspaceId(a) === normalizeWorkspaceId(b))
+    const recentClosedByWt = new Map() // wid -> Map(sid -> { session, expiresAt })
+    const knownOpenByTabId = new Map() // tabId -> { sid, wid, title, agent, hostId }
+    const recordClosedTabs = (currentTabs) => {
+      const now = Date.now()
+      let closedAny = false
+      for (const [tabId, prev] of knownOpenByTabId) {
+        if (currentTabs.has(tabId)) continue
+        knownOpenByTabId.delete(tabId)
+        if (!prev?.wid || !prev?.sid) continue
+        closedAny = true
+        const existing = sessionsByWt.get(prev.wid)
+        if (existing?.some((s) => s.id === prev.sid)) continue
+        if (!prev.title) continue
+        let bucket = recentClosedByWt.get(prev.wid)
+        if (!bucket) { bucket = new Map(); recentClosedByWt.set(prev.wid, bucket) }
+        bucket.set(prev.sid, {
+          session: {
+            id: prev.sid,
+            title: prev.title,
+            agent: prev.agent || '',
+            hostId: prev.hostId,
+            at: now,
+            ss: { workspaceId: prev.wid, sessionId: prev.sid },
+          },
+          expiresAt: now + 15000,
+        })
+      }
+      for (const [tabId, info] of currentTabs) {
+        const prev = knownOpenByTabId.get(tabId)
+        knownOpenByTabId.set(tabId, { ...info, title: info.title || prev?.title || '' })
+      }
+      return closedAny
+    }
+    const sessionsForWt = (wid) => {
+      const base = sessionsByWt.get(wid)
+      const pending = recentClosedByWt.get(wid)
+      if (!pending || !pending.size) return base
+      const now = Date.now()
+      const baseIds = new Set((base || []).map((s) => s.id))
+      const extras = []
+      for (const [sid, entry] of pending) {
+        if (baseIds.has(sid) || entry.expiresAt <= now) pending.delete(sid)
+        else extras.push(entry.session)
+      }
+      if (!pending.size) recentClosedByWt.delete(wid)
+      if (!extras.length) return base
+      return [...extras, ...(base || [])].sort((a, b) => b.at - a.at)
     }
     const readOrcaState = () => {
       try { return orca.store?.getState?.() } catch { return undefined }
@@ -210,26 +229,9 @@
     let workerSessionIds = new Set()
     const worktreeIds = () => [...new Set([...document.querySelectorAll(WT_SEL)].map((e) => e.dataset.worktreeId))]
     const refreshWorkerSessions = async (isCurrent) => {
-      const plugins = window.api?.plugins
-      const prefs = window.__cuePrefs
-      const run = typeof plugins?.runCommand === 'function'
-      if ((!run && typeof plugins?.invokeCommand !== 'function') || !prefs?.resolvePluginKey) return
-      let timer, expired = false
-      const request = async () => {
-        const key = await prefs.resolvePluginKey()
-        if (!key || expired || !isCurrent()) return
-        const args = { op: 'list-worker-sessions' }
-        return run ? plugins.runCommand(key, 'search-cjk-sessions', args)
-          : window.UIRuntime.invoke(key, 'search-cjk-sessions', args, 3000)
-      }
-      try {
-        const result = await Promise.race([request(), new Promise((resolve) => { timer = setTimeout(resolve, 3000) })])
-        if (isCurrent() && result?.ok && Array.isArray(result.sessionIds)) {
-          workerSessionIds = new Set(result.sessionIds.filter((id) => typeof id === 'string'))
-        }
-      } catch {} finally {
-        expired = true
-        clearTimeout(timer)
+      const result = await invokeWorker({ op: 'list-worker-sessions' }, isCurrent)
+      if (isCurrent() && result?.ok && Array.isArray(result.sessionIds)) {
+        workerSessionIds = new Set(result.sessionIds.filter((id) => typeof id === 'string'))
       }
     }
     const fetchAll = async () => {
@@ -246,20 +248,37 @@
         const worker = async () => {
           while (cursor < targets.length) {
             if (!isCurrent() || document.visibilityState !== 'visible') break
-            const { id, path } = targets[cursor++]
+            const idx = cursor++
+            const { id, path } = targets[idx]
             try {
-              const r = await api.listSessions({ limit: 200, scopePaths: [path], includeAntigravityIdeSessions: false })
+              let timer
+              const r = await Promise.race([
+                api.listSessions({
+                  limit: 200,
+                  scopePaths: [path],
+                  scopeOnly: true,
+                  includeAntigravityIdeSessions: false,
+                  requestToken: `cue-hist-${generation}-${idx}`,
+                }),
+                new Promise((_, reject) => { timer = resources.timeout(() => reject(new Error('listSessions-timeout')), 8000, () => reject(new Error('aborted'))) }),
+              ]).finally(() => resources.clear(timer))
               if (!isCurrent()) break
-              const list = (r.sessions || []).filter((x) => x.structuredSession?.workspaceId === id &&
+              const list = (r?.sessions || []).filter((x) => sameWorkspaceId(x.structuredSession?.workspaceId, id) &&
                 !workerSessionIds.has(x.structuredSession.sessionId))
-                .map((x) => ({ id: x.structuredSession.sessionId, title: (x.title || '').trim(), agent: x.agent, hostId: x.executionHostId, pairingRevision: x.hostPairingRevision, at: Date.parse(x.updatedAt || x.modifiedAt || x.createdAt) || 0, ss: x.structuredSession }))
+                .map((x) => ({ id: x.structuredSession.sessionId, title: (x.title || '').trim(), agent: x.agent, hostId: x.executionHostId, pairingRevision: x.hostPairingRevision, at: Date.parse(x.updatedAt || x.modifiedAt || x.createdAt) || 0, ss: { ...x.structuredSession, workspaceId: id } }))
                 .filter((x) => x.title)
                 .sort((a, b) => b.at - a.at)
               sessionsByWt.set(id, list)
-            } catch (e) {}
+            } catch (e) {
+              recordError?.('left-column.listSessions', e)
+              console.warn('[Chat UI Enhance] listSessions failed:', id, e)
+            }
           }
         }
         await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker))
+      } catch (e) {
+        recordError?.('left-column.fetchAll', e)
+        console.warn('[Chat UI Enhance] fetchAll failed:', e)
       } finally {
         fetching = false
         if (isCurrent()) render()
@@ -269,8 +288,8 @@
     let fetchTimer = null
     const scheduleFetch = (delay) => {
       if (!historyActive()) return
-      clearTimeout(fetchTimer)
-      fetchTimer = setTimeout(() => { fetchTimer = null; void fetchAll() }, delay)
+      resources.clear(fetchTimer)
+      fetchTimer = resources.timeout(() => { fetchTimer = null; void fetchAll() }, delay)
     }
 
     // ---- 閉じた会話の行（Orca の行と同じ形を自前で組む。Orca の行は複製しない）----
@@ -384,6 +403,21 @@
       if (at >= todayStart - 30 * day) return '30 日以内'
       return 'それ以前'
     }
+    const parseDomOlderAt = (row, nowMs) => {
+      const txt = (row?.querySelector?.('.tabular-nums')?.textContent || '').trim()
+      if (!txt) return null
+      const m = /^(\d+)\s*(d|w|mo|y|日|週|ヶ月|か月|年)$/i.exec(txt)
+      if (!m) return null
+      const n = Number(m[1])
+      if (!Number.isFinite(n) || n <= 0) return null
+      const unit = m[2].toLowerCase()
+      const day = 86400000
+      const mult = (unit === 'd' || unit === '日') ? day
+        : (unit === 'w' || unit === '週') ? 7 * day
+        : (unit === 'mo' || unit === 'ヶ月' || unit === 'か月') ? 30 * day
+        : 365 * day
+      return nowMs - n * mult
+    }
     const SEEN_KEY = 'cue:seen-status'
     const DISMISSABLE_STATES = new Set(['failed', 'interrupted', 'unconfirmed', 'unverifiable'])
     const DOM_STATE_MAP = new Map([
@@ -427,7 +461,7 @@
         const e = rowModel.entry
         if (e) {
           stamp = e.stateStartedAt ?? e.updatedAt ?? stamp
-          if (e.queuedMessageCount > 0 || e.pendingQueueCount > 0 || e.rateLimitRetryAt) queued = true
+          if (e.queuedMessageCount > 0) queued = true
         }
       }
       try {
@@ -436,7 +470,7 @@
         if (entry) {
           if (!state) state = entry.state || entry.payload?.state || null
           if (stamp === null) stamp = entry.stateStartedAt ?? entry.mainAgent?.stateStartedAt ?? entry.payload?.mainAgent?.stateStartedAt ?? entry.updatedAt ?? entry.timing?.updatedAt ?? null
-          if (entry.queuedMessageCount > 0 || entry.pendingQueueCount > 0 || entry.rateLimitRetryAt) queued = true
+          if (entry.queuedMessageCount > 0) queued = true
         }
       } catch {}
       if (!state && dot) {
@@ -480,7 +514,7 @@
     const orcaItemsOf = (box) => [...box.children].filter((c) => !c.classList.contains('cue-closed-row') && !c.classList.contains('cue-date-sep'))
       .map((c) => ({ item: c, row: c.matches(ROW_SEL) ? c : c.querySelector(ROW_SEL) })).filter((x) => x.row)
 
-    const cleanupDom = (clearLegacyOrder = false, clearFlat = false) => {
+    const cleanupDom = () => {
       cancelModal?.()
       closeMenu()
       document.querySelectorAll('.cue-fold-toggle, .cue-closed-row, .cue-date-sep, .cue-hist-own, .cue-history-menu, .cue-confirm, .cue-row-actions').forEach((el) => el.remove())
@@ -489,15 +523,9 @@
       for (const el of document.querySelectorAll(classes.map((name) => '.' + name).join(', '))) {
         el.classList.remove(...classes)
       }
-      if (clearFlat || !window.__cueNewChat) syncFlatRepoClasses(document, null, () => false)
+      if (!features.newChat) syncFlatRepoClasses(document, null, () => false)
       for (const [item, order] of originalOrders) setOrder(item, order)
       originalOrders.clear()
-      if (!clearLegacyOrder) return
-      for (const wt of document.querySelectorAll(WT_SEL)) {
-        const list = wt.querySelector('[data-compact-agent-list]')
-        const box = list && placeOf(list).box
-        if (box) for (const { item } of orcaItemsOf(box)) setOrder(item, '')
-      }
     }
 
     // ---- 描く（何度呼んでも同じ結果。変わったところだけ触る）----
@@ -518,6 +546,7 @@
       }
       if (iconsChanged) store.set(ICON_KEY, Object.fromEntries(icons))
       const tabs = idMode() ? agentTabs() : null
+      if (tabs) recordClosedTabs(tabs)
       const nowDate = new Date()
       const todayStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime()
       let currentFocusedSid = null
@@ -526,7 +555,7 @@
       for (const wt of document.querySelectorAll(WT_SEL)) {
         const wid = wt.getAttribute('data-worktree-id')
         const isFlat = wt.classList.contains('cue-flat-wt')
-        const sessions = sessionsByWt.get(wid)
+        const sessions = sessionsForWt(wid)
         const card = wt.querySelector('[data-worktree-card-surface]')
         const orcaList = wt.querySelector('[data-compact-agent-list]')
         let own = wt.querySelector('.cue-hist-own')
@@ -556,7 +585,7 @@
             own.className = 'cue-hist-own flex flex-col gap-0.5 -mt-1'
             own.setAttribute('role', 'tree')
             // Orca の一覧と同じく、押したときに見出し（ワークツリーの選択・ドラッグ）へ伝わらないようにする
-            for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick']) own.addEventListener(ev, (e) => e.stopPropagation())
+            for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick']) resources.listen(own, ev, (e) => e.stopPropagation())
             ;((head && head.parentElement) || wt).appendChild(own)
           }
           const ownHidden = isFlat ? false : folded.has(wid)
@@ -574,7 +603,7 @@
             toggle = document.createElement('button')
             toggle.type = 'button'
             toggle.className = 'cue-fold-toggle'
-            for (const ev of ['pointerdown', 'mousedown', 'dblclick']) toggle.addEventListener(ev, ev => ev.stopPropagation())
+            for (const ev of ['pointerdown', 'mousedown', 'dblclick']) resources.listen(toggle, ev, ev => ev.stopPropagation())
           }
           if (title && !title.closest('button, a') && title.parentElement === head) {
             if (title.nextElementSibling !== toggle) title.after(toggle)
@@ -601,6 +630,26 @@
           }
           if (archivedChanged) store.set(ARCHIVE_KEY, [...archivedSet])
         }
+        const items = orcaItemsOf(box)
+        const nowMs = Date.now()
+        const openDomOlderAt = new Map()
+        const openExtraSessions = []
+        const sessionIds = new Set(sessions.map((s) => s.id))
+        if (tabs) {
+          for (const { row } of items) {
+            const t = sessionIdOfRow(row, tabs)
+            if (!t?.sid) continue
+            const domAt = parseDomOlderAt(row, nowMs)
+            if (domAt != null) openDomOlderAt.set(t.sid, domAt)
+            if (!sessionIds.has(t.sid) && !workerSessionIds.has(t.sid)) {
+              const ak = archiveKey(wid, t.sid)
+              if (!archivedSet.has(ak)) {
+                openExtraSessions.push({ id: t.sid, title: titleOf(row), at: domAt ?? nowMs, _openOnly: true })
+                sessionIds.add(t.sid)
+              }
+            }
+          }
+        }
         const activeSessions = []
         const archivedSessions = []
         for (const s of sessions) {
@@ -610,9 +659,13 @@
             if (!openIds.has(s.id)) justArchived.delete(ak)
             archivedSessions.push(s)
           } else {
-            activeSessions.push(s)
+            const domAt = openDomOlderAt.get(s.id)
+            const domIsMultiDay = domAt != null && (nowMs - domAt) >= 2 * 86400000
+            activeSessions.push(domIsMultiDay && s.at >= todayStart ? { ...s, at: domAt } : s)
           }
         }
+        if (openExtraSessions.length) activeSessions.push(...openExtraSessions)
+        if (openDomOlderAt.size || openExtraSessions.length) activeSessions.sort((a, b) => b.at - a.at)
 
         // ピン留めを先頭に並べ、日付区切りを計算する（ピン留めがあるとき、または 4 件以上かつ 2 期間以上のときに出す）
         const pinnedList = [], unpinnedList = []
@@ -649,7 +702,6 @@
 
         // 開いている会話（Orca の行）を特定して、同じ順に並べ替える
         const rank = new Map(ordered.map((s, i) => [s.id, i]))
-        const items = orcaItemsOf(box)
         if (items.length) {
           const wc = items[0].item.matches(ROW_SEL) ? '' : items[0].item.className.trim()
           if (wc !== wrapClass) {
@@ -671,6 +723,17 @@
         if (tabs) {
           for (const { item, row } of items) {
             const t = sessionIdOfRow(row, tabs)
+            if (t) {
+              const rowTitle = titleOf(row)
+              const rowAgent = row.querySelector('[data-agent-icon]')?.getAttribute('data-agent-icon') || ''
+              for (const [tabId, meta] of knownOpenByTabId) {
+                if (meta.sid === t.sid && meta.wid === t.wid) {
+                  if (rowTitle && !meta.title) meta.title = rowTitle
+                  if (rowAgent && !meta.agent) meta.agent = rowAgent
+                  break
+                }
+              }
+            }
             const archived = !!(t?.sid && isArchived(wid, t.sid))
             if (item.classList.contains('cue-archived-hidden') !== archived) item.classList.toggle('cue-archived-hidden', archived)
             setOpenOrder(item, orderFor(t && rank.has(t.sid) ? rank.get(t.sid) : -1))
@@ -694,7 +757,7 @@
             const hasUnique = !!(t?.sid && t.wid === wid && uniqueSessionIds.has(t.sid))
             syncRowActions(row, hasUnique ? (canCloseTabs ? 'open' : 'closed') : null)
           }
-          want = ordered.map((s, i) => [s, useDateSeps ? i * 2 + 1 : i, false]).filter(([s]) => !openIds.has(s.id))
+          want = ordered.map((s, i) => [s, useDateSeps ? i * 2 + 1 : i, false]).filter(([s]) => !s._openOnly && !openIds.has(s.id))
         } else {
           // 旧方式：題名で照合（同じ題名が複数あるときは、開いている数だけ新しい順に伏せる）
           const openLeft = new Map(), firstRank = new Map()
@@ -827,8 +890,8 @@
           const activeWorktree = () => { try { return orca.store?.getState?.()?.activeWorktreeId } catch { return undefined } }
           const initial = activeWorktree()
           const timeout = new Promise((resolve) => {
-            timeoutId = setTimeout(() => { timedOut = true; resolve('timeout') }, 20000)
-            cancelReopen = () => { clearTimeout(timeoutId); resolve('cancelled') }
+            timeoutId = resources.timeout(() => { timedOut = true; resolve('timeout') }, 20000, () => resolve('cancelled'))
+            cancelReopen = () => { resources.clear(timeoutId); resolve('cancelled') }
           })
           const r = await Promise.race([reopenById(s, wid, isCancelled), timeout])
           if (generation !== historyGeneration) return
@@ -844,7 +907,7 @@
           else if (r !== true) notify({ title: t('会話を開けませんでした', 'Could not open chat'), body: t('右サイドバーの「Agent」から開いてください。', 'Open it from the Agent panel in the right sidebar.') })
         }
       } finally {
-        clearTimeout(timeoutId)
+        resources.clear(timeoutId)
         cancelReopen = null
         if (!opened) recentlyReopened.delete(s.id)
         reopening = false
@@ -888,10 +951,10 @@
         resolve(v)
       }
       cancelModal = () => done(false)
-      wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) done(false) })
-      wrap.querySelector('.cue-confirm-cancel').addEventListener('click', () => done(false))
-      wrap.querySelector('.cue-confirm-ok').addEventListener('click', () => done(true))
-      document.addEventListener('keydown', key, true)
+      resources.listen(wrap, 'mousedown', (e) => { if (e.target === wrap) done(false) })
+      resources.listen(wrap.querySelector('.cue-confirm-cancel'), 'click', () => done(false))
+      resources.listen(wrap.querySelector('.cue-confirm-ok'), 'click', () => done(true))
+      resources.listen(document, 'keydown', key, true)
       document.body.appendChild(wrap)
       wrap.querySelector('.cue-confirm-cancel').focus()
     })
@@ -936,10 +999,10 @@
         done(next)
       }
       cancelModal = () => done(null)
-      wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) done(null) })
-      wrap.querySelector('.cue-confirm-cancel').addEventListener('click', () => done(null))
-      wrap.querySelector('.cue-rename-ok').addEventListener('click', submit)
-      document.addEventListener('keydown', key, true)
+      resources.listen(wrap, 'mousedown', (e) => { if (e.target === wrap) done(null) })
+      resources.listen(wrap.querySelector('.cue-confirm-cancel'), 'click', () => done(null))
+      resources.listen(wrap.querySelector('.cue-rename-ok'), 'click', submit)
+      resources.listen(document, 'keydown', key, true)
       document.body.appendChild(wrap)
       input.focus()
       input.select()
@@ -1062,7 +1125,7 @@
         wrap = document.createElement('span')
         wrap.className = 'cue-row-actions'
         for (const ev of ['pointerdown', 'mousedown', 'dblclick']) {
-          wrap.addEventListener(ev, (e) => { e.stopPropagation() })
+          resources.listen(wrap, ev, (e) => { e.stopPropagation() })
         }
         row.appendChild(wrap)
       }
@@ -1108,7 +1171,7 @@
         b.type = 'button'; b.className = 'cue-ctx-item ' + cls; b.setAttribute('role', 'menuitem')
         b.innerHTML = iconSvg + '<span></span>'
         b.lastChild.textContent = label
-        b.addEventListener('click', () => { closeMenu(true); onRun() })
+        resources.listen(b, 'click', () => { closeMenu(true); onRun() })
         return b
       }
       const archived = !!(wid && isArchived(wid, s.id))
@@ -1184,10 +1247,10 @@
       refreshQueued = false
       void fetchAll()
     }
-    document.addEventListener('click', onClick, true)
-    document.addEventListener('contextmenu', onContext, true)
-    document.addEventListener('keydown', onKey, true)
-    document.addEventListener('visibilitychange', onVisible)
+    resources.listen(document, 'click', onClick, true)
+    resources.listen(document, 'contextmenu', onContext, true)
+    resources.listen(document, 'keydown', onKey, true)
+    resources.listen(document, 'visibilitychange', onVisible)
 
     // ---- 更新のきっかけ ----
     const SIDEBAR = '[data-sidebar-projects-list]'
@@ -1216,7 +1279,7 @@
       refreshQueued ||= refresh
       if (frame !== null) return
       const generation = historyGeneration
-      frame = requestAnimationFrame(() => {
+      frame = resources.frame(() => {
         if (generation !== historyGeneration) return
         frame = null
         const refresh = refreshQueued
@@ -1251,6 +1314,9 @@
           previousState = state
           const refresh = state.unifiedTabsByWorktree !== previous?.unifiedTabsByWorktree
             && tabsChanged(state.unifiedTabsByWorktree)
+          if (refresh) {
+            if (recordClosedTabs(agentTabs(state.unifiedTabsByWorktree))) scheduleFetch(1500)
+          }
           if (refresh || state.agentStatusByPaneKey !== previous?.agentStatusByPaneKey
             || state.agentStatusEpoch !== previous?.agentStatusEpoch
             || state.activeWorktreeId !== previous?.activeWorktreeId
@@ -1265,34 +1331,34 @@
         attributeFilter: ['aria-expanded', 'data-focused-agent-pane', 'aria-label', 'data-worktree-id', 'data-tab-id'],
       }, onSidebarMutations, () => queueRender(worktreesChanged() || (!idMode() && tabsChanged())))
       if (typeof unsubStore !== 'function') unsubStore = null
-      slowTimer = setInterval(fetchAll, 60000) // 他の場所で増えた会話と、経過時間の表示を更新する
+      slowTimer = resources.interval(fetchAll, 60000) // 他の場所で増えた会話と、経過時間の表示を更新する
       void fetchAll()
     }
     const stopUpdates = () => {
       updating = false
       historyGeneration++
       again = false
-      clearInterval(slowTimer)
-      clearTimeout(fetchTimer)
+      resources.clear(slowTimer)
+      resources.clear(fetchTimer)
       fetchTimer = null
       cancelReopen?.()
       unsubStore?.()
       unsubStore = null
       sidebarObserver?.disconnect()
       sidebarObserver = null
-      if (frame !== null) cancelAnimationFrame(frame)
+      if (frame !== null) resources.cancelFrame(frame)
       frame = null
       refreshQueued = false
       cleanupDom()
     }
-    cleanupDom(previousHistory?.rev < HIST_REV)
+    cleanupDom()
     const unsubHistPref = onPrefChange(() => {
       if (historyActive()) {
         if (updating) render()
         else startUpdates()
       } else if (updating) stopUpdates()
     })
-    const ready = Promise.all([loadOrca().catch(() => {}), window.__cuePrefs?.ready]).then(() => {
+    const ready = Promise.all([loadOrca().catch(() => {}), features.prefs?.ready]).then(() => {
       historyReady = true
       startUpdates()
     })
@@ -1308,7 +1374,8 @@
       queueRender(false)
       return true
     }
-    window.__cueHist = { rev: HIST_REV, orca, ready, diagnostics, expandWorktree, stop: () => {
+    const getSessionTitle = (wid, sid) => sessionsByWt.get(wid)?.find((s) => s.id === sid)?.title || ''
+    features.history = { orca, ready, diagnostics, expandWorktree, getSessionTitle, stop: () => {
       historyStopped = true
       closeMenu()
       unsubHistPref()
@@ -1318,4 +1385,5 @@
       document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('visibilitychange', onVisible)
     } }
-  }) }
+  })
+}

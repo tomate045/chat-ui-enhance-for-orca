@@ -22,7 +22,7 @@ UI Runtime の readUsageRows 対応版では、標準の使用量表示からメ
 v2.0.0 から、複数 UI プラグインの競合を防ぐため以下の 2 つの基盤プラグインを前提としています。先にこの 2 つをインストール・有効化してください。
 
 1. [UI Module Loader for Orca](https://github.com/tomate045/ui-module-loader-for-orca)
-2. [UI Runtime for Orca](https://github.com/tomate045/ui-runtime-for-orca) 1.5.0 以上（1.x）
+2. [UI Runtime for Orca](https://github.com/tomate045/ui-runtime-for-orca) 1.6.0 以上（1.x）
 
 ## インストール
 

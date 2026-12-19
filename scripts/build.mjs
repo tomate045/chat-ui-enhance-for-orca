@@ -6,22 +6,23 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import createResources from '../src/resources.js'
+import mountPrefs from '../src/prefs.js'
+import createCommon from '../src/common.js'
+import mountEdit from '../src/edit-rewrite.js'
+import mountHistory from '../src/left-column.js'
+import mountSearch from '../src/vault-search.js'
+import mountNewChat from '../src/new-chat.js'
+import mountGlobalTabs from '../src/global-tabs.js'
+import mountUsage from '../src/usage.js'
+import mountBoot from '../src/boot.js'
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const SRC_DIR = path.join(ROOT, 'src')
 const OUT_FILE = path.join(ROOT, 'assets', 'chat-ui-enhance.js')
 
-export const SCRIPT_VERSION = '2026-12-17.1'
+export const SCRIPT_VERSION = '2026-12-20.7'
 
-const MODULES = [
-  'common.js',
-  'prefs.js',
-  'edit-rewrite.js',
-  'left-column.js',
-  'vault-search.js',
-  'new-chat.js',
-  'usage.js',
-  'boot.js',
-]
+const MODULES = [createResources, mountPrefs, createCommon, mountEdit, mountHistory, mountSearch, mountNewChat, mountGlobalTabs, mountUsage, mountBoot]
 
 export function renderBundle() {
   const header = [
@@ -34,28 +35,54 @@ export function renderBundle() {
     '//   7. 起動直後に使用量を 1 回取り直す（Orca が起動時に Codex の使用量を取り損ねるため）',
     '//   8. 左カラムのセッション検索に SQLite の日本語部分一致を加える',
     '//   9. 左上とワークツリー行から新しいチャットを開く',
-    '(() => {\n  const __cueRun = (moduleContext) => {',
+    '//  10. プロジェクトを跨いで開いている会話をタブバーに一覧表示する',
+    '(() => {',
+    '  let dispose',
+    '  const __cueStop = () => { dispose?.(); dispose = null }',
+    '  const __cueRun = (moduleContext) => {',
+    '  __cueStop()',
+    '  window.__cue?.dispose?.()',
+    '  const resources = createResources()',
+    '  const errors = []',
+    '  const recordError = (scope, error) => {',
+    '    const entry = {',
+    '      at: Date.now(),',
+    "      scope: String(scope || 'unknown'),",
+    "      message: String(error?.message || error || ''),",
+    "      stack: typeof error?.stack === 'string' ? error.stack : '',",
+    '    }',
+    '    errors.push(entry)',
+    '    if (errors.length > 20) errors.shift()',
+    '    return entry',
+    '  }',
+    '  const instance = { toast: window.__cue?.toast, errors, recordError }',
+    '  window.__cue = instance',
+    '  dispose = instance.dispose = () => {',
+    '    if (resources.signal.aborted) return',
+    "    try { resources.dispose() } catch (error) { recordError('resources.dispose', error); console.error('[CUE] resources.dispose', error) }",
+    "    for (const key of ['globalTabs', 'newChat', 'vaultSearch', 'usage', 'history', 'edit', 'prefs']) {",
+    "      try { instance[key]?.stop?.() } catch (error) { recordError('stop:' + key, error); console.error('[CUE] stop', key, error) }",
+    '    }',
+    "    try { instance.stopUpdateCheck?.() } catch (error) { recordError('stopUpdateCheck', error); console.error('[CUE] stopUpdateCheck', error) }",
+    '    if (window.__cue === instance) delete window.__cue',
+    '  }',
     `  const VERSION = '${SCRIPT_VERSION}'`,
     '',
     '  // 画面の body ができてから動かす（このファイルは <head> の中で読み込まれるため、最初は body がない）',
-    "  const whenReady = (fn) => (document.body ? fn() : document.addEventListener('DOMContentLoaded', fn, { once: true }))",
+    "  const whenReady = (fn) => (document.body ? fn() : document.addEventListener('DOMContentLoaded', fn, { once: true, signal: resources.signal }))",
     '',
   ].join('\n')
 
-  const parts = MODULES.map((name) => {
-    const body = fs.readFileSync(path.join(SRC_DIR, name), 'utf8').replace(/\r\n/g, '\n').trimEnd()
-    return body
-  })
+  // Each module is a standalone factory. All dependencies enter through its context.
+  const parts = MODULES.map(fn => fn.toString().replace(/\r\n/g, '\n'))
 
   const footer = [
-    '  }',
-    '  const __cueStop = () => {',
-    "    for (const name of ['__cuePrefs', '__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueNewChat']) {",
-    '      try { window[name]?.stop?.() } catch {}',
-    '      delete window[name]',
-    '    }',
-    '    try { window.__cue?.stopUpdateCheck?.() } catch {}',
-    '    delete window.__cue',
+    '  const context = { features: instance, resources, moduleContext, VERSION, whenReady, recordError }',
+    '  try {',
+    '    Object.assign(context, mountPrefs(context))',
+    '    Object.assign(context, createCommon(context))',
+    '    for (const mount of [mountEdit, mountHistory, mountSearch, mountNewChat, mountGlobalTabs, mountUsage, mountBoot]) mount(context)',
+    "  } catch (error) { recordError('mount', error); instance.dispose(); throw error }",
     '  }',
     '  if (window.UIModuleLoader?.register) {',
     "    window.UIModuleLoader.register({ id: 'chat-ui-enhance', mount: __cueRun, unmount: __cueStop })",

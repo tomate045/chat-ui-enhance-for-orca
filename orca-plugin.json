@@ -60,6 +60,12 @@
         "default": true
       },
       {
+        "key": "enableGlobalTabs",
+        "title": "タブバーに全プロジェクトの開いている会話を表示",
+        "type": "boolean",
+        "default": false
+      },
+      {
         "key": "enableEditRewrite",
         "title": "自分の発言を編集して再送",
         "type": "boolean",

@@ -1,7 +1,24 @@
+export default function mountNewChat({
+  features,
+  resources,
+  whenReady,
+  pref,
+  onPrefChange,
+  sidebarSearchSelector,
+  dismiss,
+  notify,
+  affectsSelector,
+  isLiveOutput,
+  watchMountedTargets,
+  fiberPropsOf,
+  uiLang,
+  t,
+  isProjectWorktreeBlocked,
+  syncFlatRepoClasses,
+}) {
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 22
-  if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
-    window.__cueNewChat?.stop?.()
+  whenReady(() => {
+    const { parseRowHost, workspaceKindOf } = window.UIRuntime.orca
 
     const shellSelector = '[data-sidebar-content-shell]'
     const worktreeSelector = '[data-sidebar-projects-list] [data-worktree-id][role="option"]'
@@ -10,8 +27,9 @@
     const paneHostSelector = '[data-retained-pane-host], [data-workspace-shell-content]'
     const homeGroupSelector = '[data-workspace-shell-content]'
     const tabStripSelector = '[data-tab-group-strip-id] .terminal-tab-strip'
+    const globalTabStripSelector = '.cue-gt-strip'
     const titlebarTabsSelector = '.titlebar #titlebar-tabs'
-    const navigationSelector = '.compact-agent-row, .terminal-tab-strip [data-tab-id]'
+    const navigationSelector = '.compact-agent-row, .terminal-tab-strip [data-tab-id], .cue-gt-tab'
     const byWorktreeKey = 'cue:last-agent-by-wt'
     const lastAgentKey = 'cue:last-agent'
     const draftKey = 'cue:new-chat-draft'
@@ -60,81 +78,14 @@
       } catch {}
     }
     const error = (title = t('新しいチャットを開けませんでした', 'Could not open new chat')) => notify({ title, compact: true, autoCloseMs: 2500 })
-    const quickLaunch = () => window.__cuePrefs?.get?.('enableNewChatQuickLaunch') === true
-
-    const pickUnique = (values, matches) => {
-      const hits = new Set(values.filter((value) => {
-        try { return matches(value) } catch { return false }
-      }))
-      return hits.size === 1 ? hits.values().next().value : null
-    }
-    const fnSource = (value) => Function.prototype.toString.call(value)
-    const fnWith = (values, ...patterns) => pickUnique(values, (value) =>
-      typeof value === 'function' && patterns.every((pattern) => typeof pattern === 'function' ? pattern(value, fnSource(value)) : pattern.test(fnSource(value))))
+    const quickLaunch = () => features.prefs?.get?.('enableNewChatQuickLaunch') === true
 
     const loadOrca = async () => {
-      const urls = preloadedUrls()
-      const importBy = (pattern) => importPreloadedBy(urls, pattern, true)
-      const exportsOf = (mods) => mods.flatMap((mod) => Object.values(mod))
-      const importOr = (primary, fallback) => importPreloadedOr(urls, primary, fallback, true)
-      const [storeMods, launchMods, repoMods, detectMods, prefMods, availMods, providerMods, statusMods, catalogMods] = await Promise.all([
-        importBy(/\/client-[\w$-]+\.js$/),
-        importOr(/\/launch-agent-in-new-tab-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
-        importOr(/\/repo-removal-[\w$-]+\.js$/, /\/client-[\w$-]+\.js$/),
-        importOr(/\/agent-detection-target-inventory-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
-        importOr(/\/use-host-agent-launch-preferences-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
-        importOr(/\/host-chat-program-acquisition-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
-        importOr(/\/chat-provider-agents-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
-        importBy(/\/runtime-status-owner-[\w$-]+\.js$/),
-        importBy(/\/agent-catalog-[\w$-]+\.js$/),
-      ])
-      const storeExports = exportsOf(storeMods)
-      const launchExports = exportsOf(launchMods)
-      const repoExports = exportsOf(repoMods)
-      const detectExports = exportsOf(detectMods)
-      const prefExports = exportsOf(prefMods)
-      const availabilityExports = exportsOf(availMods)
-      const providerExports = exportsOf(providerMods)
-      const statusExports = exportsOf(statusMods)
-      const catalogExports = exportsOf(catalogMods)
-
-      const store = workspaceStore() || pickUnique(storeExports, (value) =>
-        typeof value?.subscribe === 'function' && typeof value?.getState === 'function' &&
-        'activeWorktreeId' in value.getState() && 'unifiedTabsByWorktree' in value.getState())
-      // launch-agent-in-new-tab-*.js in modulepreload exports launchAgentInNewTabWithOutcome under a minified name.
-      const launch = fnWith(launchExports, (v) => v.length === 1, /\.agent\b/, /\btry\s*\{/, /\bcatch\b/)
-      const rpc = fnWith(repoExports, (v) => v.length === 3, /agentSession\.rewind/, /timeoutMs/)
-      const focus = fnWith(storeExports, /\.cancel\(\)/, /\.reclaim\(/, /pointerdown/, /\brequest\s*:/)
-      const terminalFocus = fnWith(storeExports, /requestAnimationFrame\(/, /data-terminal-chat-view/, /\.xterm-helper-textarea/, /shouldFocus/)
-      const detectedIdsFallback = fnWith(detectExports, (v) => v.length === 2, /return\s+[\w$]+\?[\w$]+\([\w$]+,[\w$]+\):null/)
-      const detectedInventory = fnWith(detectExports, (v) => v.length === 2, /\bids\s*:\s*null/, /[`'"]unresolved[`'"]/)
-        || (detectedIdsFallback ? (context, wid) => ({ ids: detectedIdsFallback(context, wid) ?? null }) : null)
-      const detect = fnWith(detectExports, (v) => v.length === 2, /Promise\.resolve\(\[\]\)/, (v, s) => !/listSessions/.test(s))
-      // The host selector also returns {kind, worktreeId}. Preferences delegates with that object.
-      const preferences = fnWith(prefExports, (v) => v.length === 2, /\breturn\s+[\w$]+\(\s*[\w$]+\s*,\s*\{\s*kind\s*:/, /\bworktreeId\b/, (v, s) => !/JSON\.stringify/.test(s))
-      const available = fnWith(availabilityExports, /\bexecutionHostId\b/, /\.filter\(/, /\bnew Set\b/)
-      const programStatus = fnWith(availabilityExports, /\bprogram\s*:/, /\bchatEligibility\s*:/, /\bcatalogReady\s*:/)
-      const availabilityTarget = fnWith(availabilityExports, /\bowner\s*:/, /\.worktreeId\b/, /[`'"]ssh:[`'"]/)
-      const watchAvailability = fnWith(availabilityExports, /\.executionHostId\b/, /\.runtimeId\b/,
-        /\.pairingRevision\b/, /\.holders\b/, /queueMicrotask\(/)
-      const availabilityModel = fnWith(availabilityExports, /\.get\(/, /\?\.model\b/)
-      const availListeners = [...new Set(availabilityExports)].filter((v) => typeof v === 'function' && v.length === 1 && /\.add\(/.test(fnSource(v)) && /\.delete\(/.test(fnSource(v)))
-      const onAvailabilityChange = fnWith(availabilityExports, (v) => v.length === 1, /\.add\(/, /\.delete\(/)
-        || (availListeners.length ? (cb) => { const unsubs = availListeners.map((fn) => fn(cb)); return () => { for (const u of unsubs) if (typeof u === 'function') u() } } : null)
-      const nativeAvailability = programStatus && availabilityTarget && watchAvailability && onAvailabilityChange
-        ? { programStatus, availabilityTarget, watchAvailability, availabilityModel, onAvailabilityChange }
-        : null
-      const hostAgents = fnWith(providerExports, (v) => v.length === 2, /\bnew Set\b/, /\.map\(/, /\.agent\b/, (v, s) => !/managedRuntime/.test(s))
-      const hostStatuses = fnWith(statusExports, (v) => v.length === 0, /\.readStatuses\(\)/)
-      const agentLabel = fnWith(catalogExports, (v) => v.length === 1, /\.find\(/, /\?\.label\b/)
-      const resolved = {
-        store, launch, rpc, focus, terminalFocus, detectedInventory, detect, preferences, available,
-        nativeAvailability, hostAgents, hostStatuses, agentLabel,
-      }
+      const { resolved, hasPreloads } = await window.UIRuntime.orca.loadNewChat()
       const requiredKeys = Object.keys(resolved)
       diagnostics.missing = requiredKeys.filter((k) => !resolved[k])
       diagnostics.ready = diagnostics.missing.length === 0
-      if (urls.length > 0 && diagnostics.missing.length > 0) {
+      if (hasPreloads && diagnostics.missing.length > 0) {
         console.warn('[Chat UI Enhance] new-chat loadOrca missing:', diagnostics.missing.join(', '))
         notify({
           key: 'cue-missing-new-chat',
@@ -241,9 +192,9 @@
         : current
     const choices = (target, current = state()) => {
       const empty = { agents: [], initial: null, immediate: null, detected: null }
-      if (!target || !current || !orca.detectedInventory || !orca.preferences) return empty
+      if (!target || !current || !orca.detectedIds || !orca.preferences) return empty
       const context = workspaceState(current, target)
-      const detected = orca.detectedInventory(context, target.wid)?.ids ?? null
+      const detected = orca.detectedIds(context, target.wid) ?? null
       const found = Array.isArray(detected) ? detected : []
       const workspace = { kind: workspaceKindOf(target.wid), worktreeId: target.wid }
       const prefs = orca.preferences(context, target.wid)
@@ -292,10 +243,10 @@
           if (!availability.availabilityModel || readModel() !== initial) resolve()
         })
         release = availability.watchAvailability(endpoint)
-        timer = setTimeout(resolve, 1200)
+        timer = resources.timeout(resolve, 1200, resolve)
         await promise
       } finally {
-        clearTimeout(timer)
+        resources.clear(timer)
         signal.removeEventListener('abort', resolve)
         try { unsubscribe?.() } finally { release?.() }
       }
@@ -408,7 +359,7 @@
       const row = rows.find((item) => item.wid === target.wid &&
         (item.host === target.host || item.row === target.row))?.row ??
         (rows.filter((item) => item.wid === target.wid).length === 1 ? rows.find((item) => item.wid === target.wid).row : null)
-      if (!window.__cueHist?.expandWorktree?.(target.wid, row)) {
+      if (!features.history?.expandWorktree?.(target.wid, row)) {
         row?.querySelector('.compact-agent-summary-button[aria-expanded="false"]')?.click()
       }
       sync()
@@ -498,12 +449,12 @@
         try {
           await Promise.race([
             orca.detect(workspaceState(state(), target), target.wid),
-            new Promise((resolve) => { timer = setTimeout(resolve, 1500) }),
+            new Promise((resolve) => { timer = resources.timeout(resolve, 1500, resolve) }),
           ])
         } catch (cause) {
           console.warn('[cue:new-chat] agent detection', cause)
         } finally {
-          clearTimeout(timer)
+          resources.clear(timer)
         }
         if (signal.aborted) return null
         options = choices(target)
@@ -545,18 +496,18 @@
         </button>`
       const close = tab.querySelector('.cue-home-tab-close')
       const listeners = { signal: view.controller.signal }
-      for (const type of ['pointerdown', 'mousedown']) close.addEventListener(type, (event) => event.stopPropagation(), listeners)
-      close.addEventListener('click', (event) => {
+      for (const type of ['pointerdown', 'mousedown']) resources.listen(close, type, (event) => event.stopPropagation(), listeners)
+      resources.listen(close, 'click', (event) => {
         event.stopPropagation()
         if (event.button === 0) closeHome(true)
       }, listeners)
-      tab.addEventListener('auxclick', (event) => {
+      resources.listen(tab, 'auxclick', (event) => {
         if (event.button !== 1) return
         event.preventDefault()
         event.stopPropagation()
         closeHome(true)
       }, listeners)
-      tab.addEventListener('click', (event) => {
+      resources.listen(tab, 'click', (event) => {
         event.stopPropagation()
         view.input.focus({ preventScroll: true })
       }, listeners)
@@ -581,7 +532,9 @@
     }
     const attachHomeTab = (view) => {
       const group = view.root.closest(homeGroupSelector)
-      const strip = (group && [...group.querySelectorAll(tabStripSelector)].find(isUsablePane))
+      const globalStrip = [...document.querySelectorAll(globalTabStripSelector)].find(isUsablePane) ?? null
+      const strip = globalStrip
+        ?? (group && [...group.querySelectorAll(tabStripSelector)].find(isUsablePane))
         ?? (group && [...group.querySelectorAll(titlebarTabsSelector)].find(isUsableTitlebarSlot))
         ?? [...document.querySelectorAll(titlebarTabsSelector)].find(isUsableTitlebarSlot)
         ?? [...document.querySelectorAll(tabStripSelector)].find(isUsablePane)
@@ -838,7 +791,7 @@
         return item
       })
       const onChoice = (event) => choose(items.indexOf(event.target.closest('.cue-home-pop-item')))
-      element.addEventListener('click', onChoice)
+      resources.listen(element, 'click', onChoice)
       menu = { element, button, items, entries, kind, onChoice }
       button.setAttribute('aria-expanded', 'true')
       document.body.append(element)
@@ -874,7 +827,7 @@
       const pills = Object.fromEntries([...root.querySelectorAll('[data-cue-home-picker]')].map((button) =>
         [button.dataset.cueHomePicker, button]))
       const anchor = trigger?.closest('.cue-nc-row, [data-repo-header-id], ' + surfaceSelector)
-      const controller = new AbortController()
+      const controller = resources.controller()
       const view = home = {
         root, trigger, anchor, controller, input, send, pills, target, agents: options.agents,
         agent: options.initial, endpoint: options.endpoint, navigation: navigation(), opening: true, modelGeneration: 0, models: [],
@@ -883,12 +836,12 @@
       const savedDraft = readDraft()
       if (savedDraft) input.value = savedDraft
       const listeners = { signal: controller.signal }
-      input.addEventListener('input', () => {
+      resources.listen(input, 'input', () => {
         writeDraft(view.input.value)
         syncHome(view)
       }, listeners)
-      send.addEventListener('click', () => { void submitHome(view) }, listeners)
-      for (const button of Object.values(pills)) button.addEventListener('click', () => openMenu(view, button), listeners)
+      resources.listen(send, 'click', () => { void submitHome(view) }, listeners)
+      for (const button of Object.values(pills)) resources.listen(button, 'click', () => openMenu(view, button), listeners)
       anchor?.classList.add('cue-nc-open')
       trigger?.setAttribute('aria-expanded', 'true')
       try {
@@ -954,7 +907,7 @@
         const target = livePair ? worktree({ ...livePair, row: livePair.wtRow }, current)
           : row ? worktree(rowInfo(row, current), current) : destination(worktreeRows(document, current), current)
         if (!target) return
-        if (!orca?.launch || !orca.focus || !orca.detectedInventory || !orca.preferences) {
+        if (!orca?.launch || !orca.focus || !orca.detectedIds || !orca.preferences) {
           error()
           return
         }
@@ -988,7 +941,7 @@
     const buttonEvents = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick', 'click', 'contextmenu']
     const bindButton = (button, add) => {
       for (const type of buttonEvents) {
-        if (add) button.addEventListener(type, onButton)
+        if (add) resources.listen(button, type, onButton)
         else button.removeEventListener(type, onButton)
       }
     }
@@ -1039,6 +992,9 @@
       const replacement = shell?.querySelector('.cue-vs-box')
       const search = replacement && replacement.nextElementSibling !== native ? replacement : native || replacement
       if (search) {
+        for (const extra of shell.querySelectorAll('.cue-nc-row')) {
+          if (extra !== topRow) extra.remove()
+        }
         topRow ??= createTop()
         // Vault Search keeps its hidden native button adjacent to the replacement input.
         if (search.nextElementSibling !== topRow) search.after(topRow)
@@ -1125,7 +1081,7 @@
         queued = false
         if (document?.body) sync()
       }
-      if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(run)
+      if (typeof requestAnimationFrame === 'function') frame = resources.frame(run)
       else queueMicrotask(run)
     }
     const sidebarSnapshot = (current) => [
@@ -1198,18 +1154,23 @@
       else if (event.key === 'End') items.at(-1).focus()
       else items[(index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length].focus()
     }
+    const cleanupOrphans = () => {
+      document.querySelectorAll('.cue-nc-row, .cue-wt-newchat, .cue-home, .cue-home-tab, .cue-home-pop').forEach((el) => el.remove())
+    }
     const teardown = () => {
-      cancelActivation()
-      closeHome(true)
-      pendingFocus?.cancel()
+      try {
+        cancelActivation()
+        closeHome(true)
+      } catch {}
+      try { pendingFocus?.cancel() } catch {}
       pendingFocus = null
-      lifetime?.abort()
+      try { lifetime?.abort() } catch {}
       lifetime = null
-      if (frame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
+      if (frame !== null && typeof cancelAnimationFrame === 'function') resources.cancelFrame(frame)
       frame = null
-      observer?.disconnect()
+      try { observer?.disconnect() } catch {}
       observer = null
-      unsubscribeStore?.()
+      try { unsubscribeStore?.() } catch {}
       unsubscribeStore = null
       if (topRow) {
         for (const button of topRow.querySelectorAll('button')) bindButton(button, false)
@@ -1217,9 +1178,11 @@
         topRow = null
       }
       for (const [slot, button] of pens) removePen(slot, button)
+      cleanupOrphans()
       flatPairs = syncFlatRepoClasses(document, null, () => false)
       queued = false
     }
+    cleanupOrphans()
     const applyPref = () => {
       if (stopped || !document?.body) return
       const nextMode = quickLaunch()
@@ -1235,13 +1198,13 @@
         return
       }
       quickMode = nextMode
-      lifetime = new AbortController()
+      lifetime = resources.controller()
       const { signal } = lifetime
-      document.addEventListener('pointerdown', outside, { capture: true, signal })
-      document.addEventListener('click', outside, { capture: true, signal })
-      document.addEventListener('contextmenu', contextmenu, { capture: true, signal })
-      window.addEventListener('blur', blur, { signal })
-      window.addEventListener('keydown', keydown, { capture: true, signal })
+      resources.listen(document, 'pointerdown', outside, { capture: true, signal })
+      resources.listen(document, 'click', outside, { capture: true, signal })
+      resources.listen(document, 'contextmenu', contextmenu, { capture: true, signal })
+      resources.listen(window, 'blur', blur, { signal })
+      resources.listen(window, 'keydown', keydown, { capture: true, signal })
       observer = watchMountedTargets(() => {
         const group = home ? (home.root.isConnected ? home.root.closest(homeGroupSelector) ?? home.root.parentElement : homePane()) : false
         const rawStrip = (home || quickMode) ? (group?.querySelector?.(tabStripSelector) ?? document.querySelector(tabStripSelector)) : false
@@ -1268,12 +1231,13 @@
       sync()
     }
     const unsubscribePref = onPrefChange(applyPref)
-    window.__cueNewChat = { rev: NEW_CHAT_REV, diagnostics, stop: () => {
+    features.newChat = { diagnostics, stop: () => {
       stopped = true
       unsubscribePref()
       teardown()
     } }
-    const prefsReady = window.__cuePrefs?.ready
+    const prefsReady = features.prefs?.ready
     if (prefsReady) void Promise.resolve(prefsReady).then(applyPref, applyPref)
     else applyPref()
-  }) }
+  })
+}

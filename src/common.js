@@ -1,8 +1,13 @@
+export default function createCommon({
+  features,
+  resources,
+  pref,
+}) {
   const sidebarSearchSelector = '[data-contextual-tour-target="sidebar-navigation"] button:has(> .lucide-search)'
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const sleep = (ms) => new Promise(resolve => resources.timeout(resolve, ms, resolve))
   const waitFor = async (check, timeoutMs, intervalMs = 80) => {
     const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
+    while (!resources.signal.aborted && Date.now() < deadline) {
       const value = check()
       if (value) return value
       await sleep(intervalMs)
@@ -10,38 +15,13 @@
     return null
   }
   // Release input immediately. Only transient surfaces remain for the short visual exit.
-  const exitAnimation = el => window.UIRuntime.ui.exitAnimation(el, '--cue-dur-quick')
-  const dismiss = (el, after) => window.UIRuntime.ui.dismiss(el, after, '--cue-dur-quick')
-  const chunkCache = new Map()
-  const importPreloadedChunk = (url) => {
-    if (chunkCache.has(url)) return chunkCache.get(url)
-    const pending = import(url).then((mod) => mod || null, () => {
-      chunkCache.delete(url)
-      return null
-    })
-    chunkCache.set(url, pending)
-    return pending
+  const exitAnimation = el => window.UIRuntime?.ui?.exitAnimation?.(el, '--cue-dur-quick')
+  const dismiss = (el, after) => {
+    if (window.UIRuntime?.ui?.dismiss) return window.UIRuntime.ui.dismiss(el, after, '--cue-dur-quick')
+    el?.remove?.()
+    after?.()
   }
-  const preloadedUrls = () =>
-    [...new Set([...document.querySelectorAll('link[rel="modulepreload"]')].map((link) => link.href))]
-  const importPreloadedBy = async (urls, pattern, matchPathname = false) => {
-    const matched = urls.filter((url) => {
-      try { return pattern.test(matchPathname ? new URL(url).pathname : url) } catch { return false }
-    })
-    return (await Promise.all(matched.map(importPreloadedChunk))).filter(Boolean)
-  }
-  const importPreloadedOr = async (urls, primary, fallback, matchPathname = false) => {
-    const mods = await importPreloadedBy(urls, primary, matchPathname)
-    return mods.length ? mods : importPreloadedBy(urls, fallback, matchPathname)
-  }
-
-  const workspaceStore = () => {
-    const store = window.UIRuntime.orca.getStore()
-    const state = store?.getState?.()
-    return state && 'unifiedTabsByWorktree' in state && 'activeWorktreeId' in state ? store : null
-  }
-
-  const notify = (options) => window.__cue?.toast?.(options)
+  const notify = (options) => features.toast?.(options)
 
   const affectsSelector = (records, selector, includeTarget = true) => records.some((record) => {
     const { target, addedNodes, removedNodes } = record
@@ -62,10 +42,10 @@
   // receiving the descendant mutations from chat and terminal output.
   const watchMountedTargets = (select, selector, options, onRecords, onChange) => {
     let targets = [], initialized = false, discovering = false, stopped = false
-    const content = new MutationObserver((records) => {
+    const content = resources.observer((records) => {
       if (!stopped) onRecords(records)
     })
-    const attachment = new MutationObserver((records) => {
+    const attachment = resources.observer((records) => {
       if (stopped || !document?.body) return
       const moved = targets.some((el) => !el.isConnected) ||
         records.some(({ removedNodes }) => [...removedNodes].some((node) => targets.some((el) => node.contains(el))))
@@ -105,47 +85,11 @@
   }
 
   const fiberPropsOf = (el, match, maxDepth = 25) => window.UIRuntime.orca.findReactProps(el, match, { maxDepth })
-  const uiLang = () => window.UIRuntime.i18n.isJa(window.__cueHist?.orca?.store?.getState?.()?.settings?.uiLanguage) ? 'ja' : 'en'
+  const uiLang = () => window.UIRuntime.i18n.isJa(features.history?.orca?.store?.getState?.()?.settings?.uiLanguage) ? 'ja' : 'en'
   const t = (ja, en) => (uiLang() === 'ja' ? ja : en)
 
   const isProjectWorktreeBlocked = (repoId) => Boolean(repoId &&
-    (window.__cuePrefs?.isProjectWorktreeBlocked?.(repoId) ?? pref('enableNoWorktreeMode')))
-
-  // Pure parsers matching Orca's execution-host / workspace-id formats (avoids importing internal chunks).
-  const parseExecutionHost = (value) => {
-    if (typeof value !== 'string') return null
-    const trimmed = value.trim()
-    if (!trimmed) return null
-    if (trimmed === 'local') return { kind: 'local', id: 'local' }
-    const isSsh = trimmed.startsWith('ssh:')
-    if (!isSsh && !trimmed.startsWith('runtime:')) return null
-    const raw = trimmed.slice(isSsh ? 4 : 8)
-    if (!raw || raw.includes('|')) return null
-    try {
-      const decoded = decodeURIComponent(raw)
-      if (!decoded) return null
-      return isSsh
-        ? { kind: 'ssh', id: `ssh:${raw}`, targetId: decoded }
-        : { kind: 'runtime', id: `runtime:${raw}`, environmentId: decoded }
-    } catch { return null }
-  }
-  const parseRowHost = (identity) => {
-    if (typeof identity !== 'string') return undefined
-    const sep = identity.indexOf('|')
-    if (sep <= 0) return undefined
-    return parseExecutionHost(identity.slice(0, sep))?.id
-  }
-  const resolveRuntimeTarget = (hostId) => {
-    const host = parseExecutionHost(hostId)
-    if (!host || host.id === 'runtime:unresolved-owner') return null
-    return host.kind === 'runtime'
-      ? { kind: 'environment', environmentId: host.environmentId }
-      : { kind: 'local' }
-  }
-  const workspaceKindOf = (wid) =>
-    wid === 'global-floating-terminal' ? 'floating'
-      : (typeof wid === 'string' && wid.startsWith('folder:') && wid.length > 7) ? 'folder'
-      : 'git-worktree'
+    (features.prefs?.isProjectWorktreeBlocked?.(repoId) ?? pref('enableNoWorktreeMode')))
 
   // Pair a mounted card only with the preceding header in its virtual section.
   const syncFlatRepoClasses = (root, state, blocked = isProjectWorktreeBlocked) => {
@@ -206,3 +150,20 @@
     for (const [row] of byWorktree) row.classList.add('cue-flat-wt')
     return { byRepo, byWorktree }
   }
+  return {
+    sidebarSearchSelector,
+    sleep,
+    waitFor,
+    exitAnimation,
+    dismiss,
+    notify,
+    affectsSelector,
+    isLiveOutput,
+    watchMountedTargets,
+    fiberPropsOf,
+    uiLang,
+    t,
+    isProjectWorktreeBlocked,
+    syncFlatRepoClasses,
+  }
+}

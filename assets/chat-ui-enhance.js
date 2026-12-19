@@ -7,17 +7,237 @@
 //   7. 起動直後に使用量を 1 回取り直す（Orca が起動時に Codex の使用量を取り損ねるため）
 //   8. 左カラムのセッション検索に SQLite の日本語部分一致を加える
 //   9. 左上とワークツリー行から新しいチャットを開く
+//  10. プロジェクトを跨いで開いている会話をタブバーに一覧表示する
 (() => {
+  let dispose
+  const __cueStop = () => { dispose?.(); dispose = null }
   const __cueRun = (moduleContext) => {
-  const VERSION = '2026-12-17.1'
+  __cueStop()
+  window.__cue?.dispose?.()
+  const resources = createResources()
+  const errors = []
+  const recordError = (scope, error) => {
+    const entry = {
+      at: Date.now(),
+      scope: String(scope || 'unknown'),
+      message: String(error?.message || error || ''),
+      stack: typeof error?.stack === 'string' ? error.stack : '',
+    }
+    errors.push(entry)
+    if (errors.length > 20) errors.shift()
+    return entry
+  }
+  const instance = { toast: window.__cue?.toast, errors, recordError }
+  window.__cue = instance
+  dispose = instance.dispose = () => {
+    if (resources.signal.aborted) return
+    try { resources.dispose() } catch (error) { recordError('resources.dispose', error); console.error('[CUE] resources.dispose', error) }
+    for (const key of ['globalTabs', 'newChat', 'vaultSearch', 'usage', 'history', 'edit', 'prefs']) {
+      try { instance[key]?.stop?.() } catch (error) { recordError('stop:' + key, error); console.error('[CUE] stop', key, error) }
+    }
+    try { instance.stopUpdateCheck?.() } catch (error) { recordError('stopUpdateCheck', error); console.error('[CUE] stopUpdateCheck', error) }
+    if (window.__cue === instance) delete window.__cue
+  }
+  const VERSION = '2026-12-20.7'
 
   // 画面の body ができてから動かす（このファイルは <head> の中で読み込まれるため、最初は body がない）
-  const whenReady = (fn) => (document.body ? fn() : document.addEventListener('DOMContentLoaded', fn, { once: true }))
+  const whenReady = (fn) => (document.body ? fn() : document.addEventListener('DOMContentLoaded', fn, { once: true, signal: resources.signal }))
+function createResources() {
+  const owner = new AbortController()
+  const { signal } = owner
+  const timers = new Map()
+  const frames = new Set()
+  const observers = new Set()
+  const children = new Set()
+
+  function controller() {
+    const child = new AbortController()
+    if (signal.aborted) child.abort()
+    else {
+      children.add(child)
+      child.signal.addEventListener('abort', () => children.delete(child), { once: true })
+    }
+    return child
+  }
+  function listen(target, type, fn, options = {}) {
+    if (signal.aborted) return
+    const opts = typeof options === 'boolean' ? { capture: options } : options
+    target.addEventListener(type, fn, { ...opts, signal: opts.signal || signal })
+  }
+  function observer(fn) {
+    const mo = new MutationObserver(records => { if (!signal.aborted) fn(records) })
+    return {
+      observe(target, options) {
+        if (signal.aborted) return
+        mo.observe(target, options)
+        observers.add(mo)
+      },
+      disconnect() { observers.delete(mo); mo.disconnect() },
+      takeRecords: () => mo.takeRecords(),
+    }
+  }
+  function timeout(fn, ms, onStop) {
+    if (signal.aborted) { onStop?.(); return null }
+    const id = setTimeout(() => {
+      timers.delete(id)
+      if (!signal.aborted) fn()
+    }, ms)
+    timers.set(id, { kind: 'timeout', onStop })
+    return id
+  }
+  function interval(fn, ms) {
+    if (signal.aborted) return null
+    const id = setInterval(() => { if (!signal.aborted) fn() }, ms)
+    timers.set(id, { kind: 'interval' })
+    return id
+  }
+  function clear(id) {
+    const timer = timers.get(id)
+    if (!timer) return
+    timers.delete(id)
+    if (timer.kind === 'interval') clearInterval(id)
+    else clearTimeout(id)
+  }
+  function frame(fn) {
+    if (signal.aborted) return null
+    const id = requestAnimationFrame(time => {
+      frames.delete(id)
+      if (!signal.aborted) fn(time)
+    })
+    frames.add(id)
+    return id
+  }
+  function cancelFrame(id) {
+    if (frames.delete(id)) cancelAnimationFrame(id)
+  }
+  function dispose() {
+    if (signal.aborted) return
+    owner.abort()
+    for (const child of children) child.abort()
+    for (const mo of observers) mo.disconnect()
+    observers.clear()
+    for (const id of frames) cancelFrame(id)
+    for (const [id, timer] of timers) { clear(id); timer.onStop?.() }
+  }
+  return { signal, controller, listen, observer, timeout, interval, clear, frame, cancelFrame, dispose }
+}
+function mountPrefs({
+  features,
+  moduleContext,
+}) {
+  // 0. プラグイン設定の同期（取得できない環境では各設定の既定値を使う）
+  const PREF_DEFAULTS = {
+    enableEditRewrite: true,
+    enableLeftHistory: true,
+    hideArchivedSessions: false,
+    enableDateDividers: true,
+    enableStatusDismiss: true,
+    enableHoverActions: true,
+    enableUsageFormat: true,
+    enableJapaneseSearch: true,
+    enableNewChatQuickLaunch: false,
+    enableNoWorktreeMode: true,
+    enableGlobalTabs: false,
+  }
+  {
+    const DEFAULTS = PREF_DEFAULTS
+    const PLUGIN_ID = 'chat-ui-enhance'
+    const DEFAULT_PLUGIN_KEY = 'tomate045.chat-ui-enhance'
+    const values = { ...DEFAULTS }
+    const listeners = new Set()
+    let prefsStopped = false, pendingSync = null
+    const resolvedPluginKey = moduleContext?.pluginKey?.endsWith('.' + PLUGIN_ID)
+      ? moduleContext.pluginKey
+      : DEFAULT_PLUGIN_KEY
+    const getPref = (key) => values[key] !== false
+    const applyRootFlags = () => {
+      document.documentElement?.classList.toggle('cue-no-hover-actions', !getPref('enableHoverActions'))
+      document.documentElement?.classList.toggle('cue-no-worktree', getPref('enableNoWorktreeMode'))
+      document.documentElement?.classList.toggle('cue-global-tabs', getPref('enableGlobalTabs'))
+    }
+    const notifyPrefs = () => {
+      applyRootFlags()
+      for (const fn of listeners) { try { fn() } catch {} }
+    }
+    const readSettings = async () => {
+      try {
+        const raw = await window.UIRuntime.settings.get(resolvedPluginKey)
+        return raw && typeof raw === 'object' ? raw : null
+      } catch {
+        return null
+      }
+    }
+    const syncPrefs = () => {
+      if (pendingSync) return pendingSync
+      if (prefsStopped) return
+      pendingSync = readSettings().then((raw) => {
+        if (prefsStopped || !raw || typeof raw !== 'object') return
+        let changed = false
+        for (const key of Object.keys(DEFAULTS)) {
+          const val = raw[key]
+          const next = val === undefined ? DEFAULTS[key] : val === true
+          if (values[key] !== next) { values[key] = next; changed = true }
+        }
+        if (changed) notifyPrefs()
+      }).catch(() => {}).finally(() => { pendingSync = null })
+      return pendingSync
+    }
+    let exceptions = { blocked: new Set(), allowed: new Set() }
+    let pendingExceptions
+    const syncExceptions = () => {
+      const plugins = window.api?.plugins
+      if (prefsStopped || !plugins?.invokeCommand) return
+      if (pendingExceptions) return pendingExceptions
+      pendingExceptions = Promise.resolve().then(async () => {
+        if (!resolvedPluginKey || prefsStopped) return
+        const reply = await window.UIRuntime.invoke(resolvedPluginKey, 'search-cjk-sessions', { op: 'worktree-policy' }, 1500)
+        if (prefsStopped || !Array.isArray(reply?.blocked) || !Array.isArray(reply?.allowed)) return
+        const next = { blocked: new Set(reply.blocked), allowed: new Set(reply.allowed) }
+        if (Object.keys(next).some((key) => next[key].size !== exceptions[key].size ||
+            [...next[key]].some((id) => !exceptions[key].has(id)))) {
+          exceptions = next
+          notifyPrefs()
+        }
+      }).catch(() => {}).finally(() => { pendingExceptions = null })
+      return pendingExceptions
+    }
+    const unsubscribe = window.UIRuntime.settings.onRefresh(() => { void syncPrefs(); void syncExceptions() })
+    applyRootFlags()
+    const initialPrefs = syncPrefs()
+    const initialExceptions = Promise.resolve(initialPrefs).then(syncExceptions)
+    features.prefs = {
+      get: getPref,
+      pluginKey: () => resolvedPluginKey,
+      sync: syncPrefs,
+      ready: initialPrefs,
+      exceptionsReady: initialExceptions,
+      isProjectWorktreeBlocked: (id) => getPref('enableNoWorktreeMode') ? !exceptions.allowed.has(id) : exceptions.blocked.has(id),
+      onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+      stop: () => {
+        prefsStopped = true
+        unsubscribe()
+        listeners.clear()
+        document.documentElement?.classList.remove('cue-no-hover-actions', 'cue-no-worktree', 'cue-global-tabs')
+      },
+    }
+  }
+  const pref = (key) => {
+    const val = features.prefs?.get?.(key)
+    return typeof val === 'boolean' ? val : PREF_DEFAULTS[key] !== false
+  }
+  const onPrefChange = (fn) => features.prefs?.onChange?.(fn) || (() => {})
+  return { pref, onPrefChange }
+}
+function createCommon({
+  features,
+  resources,
+  pref,
+}) {
   const sidebarSearchSelector = '[data-contextual-tour-target="sidebar-navigation"] button:has(> .lucide-search)'
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const sleep = (ms) => new Promise(resolve => resources.timeout(resolve, ms, resolve))
   const waitFor = async (check, timeoutMs, intervalMs = 80) => {
     const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
+    while (!resources.signal.aborted && Date.now() < deadline) {
       const value = check()
       if (value) return value
       await sleep(intervalMs)
@@ -25,38 +245,13 @@
     return null
   }
   // Release input immediately. Only transient surfaces remain for the short visual exit.
-  const exitAnimation = el => window.UIRuntime.ui.exitAnimation(el, '--cue-dur-quick')
-  const dismiss = (el, after) => window.UIRuntime.ui.dismiss(el, after, '--cue-dur-quick')
-  const chunkCache = new Map()
-  const importPreloadedChunk = (url) => {
-    if (chunkCache.has(url)) return chunkCache.get(url)
-    const pending = import(url).then((mod) => mod || null, () => {
-      chunkCache.delete(url)
-      return null
-    })
-    chunkCache.set(url, pending)
-    return pending
+  const exitAnimation = el => window.UIRuntime?.ui?.exitAnimation?.(el, '--cue-dur-quick')
+  const dismiss = (el, after) => {
+    if (window.UIRuntime?.ui?.dismiss) return window.UIRuntime.ui.dismiss(el, after, '--cue-dur-quick')
+    el?.remove?.()
+    after?.()
   }
-  const preloadedUrls = () =>
-    [...new Set([...document.querySelectorAll('link[rel="modulepreload"]')].map((link) => link.href))]
-  const importPreloadedBy = async (urls, pattern, matchPathname = false) => {
-    const matched = urls.filter((url) => {
-      try { return pattern.test(matchPathname ? new URL(url).pathname : url) } catch { return false }
-    })
-    return (await Promise.all(matched.map(importPreloadedChunk))).filter(Boolean)
-  }
-  const importPreloadedOr = async (urls, primary, fallback, matchPathname = false) => {
-    const mods = await importPreloadedBy(urls, primary, matchPathname)
-    return mods.length ? mods : importPreloadedBy(urls, fallback, matchPathname)
-  }
-
-  const workspaceStore = () => {
-    const store = window.UIRuntime.orca.getStore()
-    const state = store?.getState?.()
-    return state && 'unifiedTabsByWorktree' in state && 'activeWorktreeId' in state ? store : null
-  }
-
-  const notify = (options) => window.__cue?.toast?.(options)
+  const notify = (options) => features.toast?.(options)
 
   const affectsSelector = (records, selector, includeTarget = true) => records.some((record) => {
     const { target, addedNodes, removedNodes } = record
@@ -77,10 +272,10 @@
   // receiving the descendant mutations from chat and terminal output.
   const watchMountedTargets = (select, selector, options, onRecords, onChange) => {
     let targets = [], initialized = false, discovering = false, stopped = false
-    const content = new MutationObserver((records) => {
+    const content = resources.observer((records) => {
       if (!stopped) onRecords(records)
     })
-    const attachment = new MutationObserver((records) => {
+    const attachment = resources.observer((records) => {
       if (stopped || !document?.body) return
       const moved = targets.some((el) => !el.isConnected) ||
         records.some(({ removedNodes }) => [...removedNodes].some((node) => targets.some((el) => node.contains(el))))
@@ -120,47 +315,11 @@
   }
 
   const fiberPropsOf = (el, match, maxDepth = 25) => window.UIRuntime.orca.findReactProps(el, match, { maxDepth })
-  const uiLang = () => window.UIRuntime.i18n.isJa(window.__cueHist?.orca?.store?.getState?.()?.settings?.uiLanguage) ? 'ja' : 'en'
+  const uiLang = () => window.UIRuntime.i18n.isJa(features.history?.orca?.store?.getState?.()?.settings?.uiLanguage) ? 'ja' : 'en'
   const t = (ja, en) => (uiLang() === 'ja' ? ja : en)
 
   const isProjectWorktreeBlocked = (repoId) => Boolean(repoId &&
-    (window.__cuePrefs?.isProjectWorktreeBlocked?.(repoId) ?? pref('enableNoWorktreeMode')))
-
-  // Pure parsers matching Orca's execution-host / workspace-id formats (avoids importing internal chunks).
-  const parseExecutionHost = (value) => {
-    if (typeof value !== 'string') return null
-    const trimmed = value.trim()
-    if (!trimmed) return null
-    if (trimmed === 'local') return { kind: 'local', id: 'local' }
-    const isSsh = trimmed.startsWith('ssh:')
-    if (!isSsh && !trimmed.startsWith('runtime:')) return null
-    const raw = trimmed.slice(isSsh ? 4 : 8)
-    if (!raw || raw.includes('|')) return null
-    try {
-      const decoded = decodeURIComponent(raw)
-      if (!decoded) return null
-      return isSsh
-        ? { kind: 'ssh', id: `ssh:${raw}`, targetId: decoded }
-        : { kind: 'runtime', id: `runtime:${raw}`, environmentId: decoded }
-    } catch { return null }
-  }
-  const parseRowHost = (identity) => {
-    if (typeof identity !== 'string') return undefined
-    const sep = identity.indexOf('|')
-    if (sep <= 0) return undefined
-    return parseExecutionHost(identity.slice(0, sep))?.id
-  }
-  const resolveRuntimeTarget = (hostId) => {
-    const host = parseExecutionHost(hostId)
-    if (!host || host.id === 'runtime:unresolved-owner') return null
-    return host.kind === 'runtime'
-      ? { kind: 'environment', environmentId: host.environmentId }
-      : { kind: 'local' }
-  }
-  const workspaceKindOf = (wid) =>
-    wid === 'global-floating-terminal' ? 'floating'
-      : (typeof wid === 'string' && wid.startsWith('folder:') && wid.length > 7) ? 'folder'
-      : 'git-worktree'
+    (features.prefs?.isProjectWorktreeBlocked?.(repoId) ?? pref('enableNoWorktreeMode')))
 
   // Pair a mounted card only with the preceding header in its virtual section.
   const syncFlatRepoClasses = (root, state, blocked = isProjectWorktreeBlocked) => {
@@ -221,132 +380,47 @@
     for (const [row] of byWorktree) row.classList.add('cue-flat-wt')
     return { byRepo, byWorktree }
   }
-  // 0. プラグイン設定の同期（取得できない環境では各設定の既定値を使う）
-  const PREFS_REV = 12
-  const PREF_DEFAULTS = {
-    enableEditRewrite: true,
-    enableLeftHistory: true,
-    hideArchivedSessions: false,
-    enableDateDividers: true,
-    enableStatusDismiss: true,
-    enableHoverActions: true,
-    enableUsageFormat: true,
-    enableJapaneseSearch: true,
-    enableNewChatQuickLaunch: false,
-    enableNoWorktreeMode: true,
+  return {
+    sidebarSearchSelector,
+    sleep,
+    waitFor,
+    exitAnimation,
+    dismiss,
+    notify,
+    affectsSelector,
+    isLiveOutput,
+    watchMountedTargets,
+    fiberPropsOf,
+    uiLang,
+    t,
+    isProjectWorktreeBlocked,
+    syncFlatRepoClasses,
   }
-  if (window.__cuePrefs?.rev !== PREFS_REV) {
-    if (window.__cuePrefs) {
-      window.__cuePrefs.stop?.()
-      // 設定の購読先が変わるので、同じ版の機能も配布 JS の読み直しで再初期化する。
-      for (const name of ['__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueNewChat']) {
-        window[name]?.stop?.()
-        delete window[name]
-      }
-    }
-    const DEFAULTS = PREF_DEFAULTS
-    const PLUGIN_ID = 'chat-ui-enhance'
-    const FALLBACK_KEYS = ['tomate045.chat-ui-enhance']
-    const values = { ...DEFAULTS }
-    const listeners = new Set()
-    let prefsStopped = false, pendingSync = null
-    const resolvedPluginKey = typeof moduleContext !== 'undefined' && moduleContext?.pluginKey?.endsWith('.' + PLUGIN_ID)
-      ? moduleContext.pluginKey
-      : FALLBACK_KEYS[0]
-    const getPref = (key) => values[key] !== false
-    const applyRootFlags = () => {
-      document.documentElement?.classList.toggle('cue-no-hover-actions', !getPref('enableHoverActions'))
-      document.documentElement?.classList.toggle('cue-no-worktree', getPref('enableNoWorktreeMode'))
-    }
-    const notifyPrefs = () => {
-      applyRootFlags()
-      for (const fn of listeners) { try { fn() } catch {} }
-    }
-    const resolvePluginKey = async () => resolvedPluginKey
-    const readSettings = async () => {
-      try {
-        const raw = await window.UIRuntime.settings.get(resolvedPluginKey)
-        return raw && typeof raw === 'object' ? raw : null
-      } catch {
-        return null
-      }
-    }
-    const syncPrefs = () => {
-      if (pendingSync) return pendingSync
-      if (prefsStopped) return
-      pendingSync = readSettings().then((raw) => {
-        if (prefsStopped || !raw || typeof raw !== 'object') return
-        let changed = false
-        for (const key of Object.keys(DEFAULTS)) {
-          const val = raw[key] === undefined && key === 'enableNoWorktreeMode' ? raw.noWorktreeMode : raw[key]
-          const next = val === undefined ? DEFAULTS[key] : val === true
-          if (values[key] !== next) { values[key] = next; changed = true }
-        }
-        if (changed) notifyPrefs()
-      }).catch(() => {}).finally(() => { pendingSync = null })
-      return pendingSync
-    }
-    let exceptions = { blocked: new Set(), allowed: new Set() }
-    let pendingExceptions
-    const syncExceptions = () => {
-      const plugins = window.api?.plugins
-      if (prefsStopped || !plugins?.invokeCommand) return
-      if (pendingExceptions) return pendingExceptions
-      pendingExceptions = Promise.resolve().then(async () => {
-        const pluginKey = resolvedPluginKey || await resolvePluginKey()
-        if (!pluginKey || prefsStopped) return
-        const reply = await window.UIRuntime.invoke(pluginKey, 'search-cjk-sessions', { op: 'worktree-policy' }, 1500)
-        if (prefsStopped || !Array.isArray(reply?.blocked) || !Array.isArray(reply?.allowed)) return
-        const next = { blocked: new Set(reply.blocked), allowed: new Set(reply.allowed) }
-        if (Object.keys(next).some((key) => next[key].size !== exceptions[key].size ||
-            [...next[key]].some((id) => !exceptions[key].has(id)))) {
-          exceptions = next
-          notifyPrefs()
-        }
-      }).catch(() => {}).finally(() => { pendingExceptions = null })
-      return pendingExceptions
-    }
-    const unsubscribe = window.UIRuntime.settings.onRefresh(() => { void syncPrefs(); void syncExceptions() })
-    applyRootFlags()
-    const initialPrefs = syncPrefs()
-    const initialExceptions = Promise.resolve(initialPrefs).then(syncExceptions)
-    window.__cuePrefs = {
-      rev: PREFS_REV,
-      get: getPref,
-      pluginKey: () => resolvedPluginKey,
-      resolvePluginKey: async () => resolvedPluginKey || await resolvePluginKey(),
-      fallbackPluginKeys: () => [...FALLBACK_KEYS],
-      sync: syncPrefs,
-      ready: initialPrefs,
-      exceptionsReady: initialExceptions,
-      isProjectWorktreeBlocked: (id) => getPref('enableNoWorktreeMode') ? !exceptions.allowed.has(id) : exceptions.blocked.has(id),
-      onChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
-      stop: () => {
-        prefsStopped = true
-        unsubscribe()
-        listeners.clear()
-        document.documentElement?.classList.remove('cue-no-hover-actions', 'cue-no-worktree')
-      },
-    }
-  }
-  const pref = (key) => {
-    const val = window.__cuePrefs?.get?.(key)
-    return typeof val === 'boolean' ? val : PREF_DEFAULTS[key] !== false
-  }
-  const onPrefChange = (fn) => window.__cuePrefs?.onChange?.(fn) || (() => {})
+}
+function mountEdit({
+  features,
+  resources,
+  whenReady,
+  pref,
+  onPrefChange,
+  sleep,
+  waitFor,
+  notify,
+  affectsSelector,
+  fiberPropsOf,
+  t,
+}) {
   // 3. 自分のメッセージを書き換えてやり直す（Claude・Codex のみ。Orca の巻き戻しに対応したエージェントだけ）
   //    鉛筆を押すと元の文が入力欄に入るだけで、会話はまだ消さない。送信した時点で巻き戻しを確定し、書き換えた文を送る
   //    Orca の「ここに巻き戻す」ボタンは CSS で隠し、裏で使う
-  const EDIT_REV = 23
-  if (window.__cueEdit?.rev !== EDIT_REV) { whenReady(() => {
-    window.__cueEdit?.stop?.()
-    const REWIND = 'button:has(> svg.lucide-history), button:has(> svg.lucide-undo-2), button:has(> svg.lucide-undo2)'
+  whenReady(() => {
+    const REWIND = 'button:has(> svg.lucide-history)'
     const ITEM = '[data-native-chat-rewind-item]'
     const EDITOR = '[data-native-chat-prompt-editor]'
     const ROOT = '[data-native-chat-root]'
     const COMPOSER = '[data-native-chat-composer-scope]'
     const CHAT = `${ROOT}, ${ITEM}, ${COMPOSER}`
-    const EDIT_PARTS = `${CHAT}, ${EDITOR}, svg.lucide-history, svg.lucide-undo-2, svg.lucide-undo2`
+    const EDIT_PARTS = `${CHAT}, ${EDITOR}, svg.lucide-history`
     const PENCIL = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-pencil size-3.5" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>'
     const LABEL = () => t('書き換えてやり直す', 'Edit and resend')
     const editTarget = (item) => {
@@ -479,9 +553,9 @@
       commit()
     }
     const onEsc = (ev) => { if (edit && ev.key === 'Escape' && ev.target instanceof Element && ev.target.closest(EDITOR) === edit.ed) endEdit(true) }
-    document.addEventListener('keydown', onKey, true)
-    document.addEventListener('keydown', onEsc, true)
-    document.addEventListener('click', onClick, true)
+    resources.listen(document, 'keydown', onKey, true)
+    resources.listen(document, 'keydown', onEsc, true)
+    resources.listen(document, 'click', onClick, true)
 
     const cleanupDom = () => {
       document.querySelectorAll('.cue-edit, .cue-editbar').forEach((el) => el.remove())
@@ -513,7 +587,7 @@
           btn.setAttribute('aria-label', label)
           btn.title = label
           btn.innerHTML = PENCIL
-          btn.addEventListener('click', (e) => {
+          resources.listen(btn, 'click', (e) => {
             e.preventDefault(); e.stopPropagation()
             const item = btn.closest(ITEM)
             if (item) startEdit(item)
@@ -556,9 +630,9 @@
       return affectsSelector([record], parts, false)
     }
     let frame = null
-    const mo = new MutationObserver((records) => {
+    const mo = resources.observer((records) => {
       if (frame !== null || !pref('enableEditRewrite') || !affectsEdit(records)) return
-      frame = requestAnimationFrame(() => { frame = null; decorate() })
+      frame = resources.frame(() => { frame = null; decorate() })
     })
     mo.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['disabled', 'aria-disabled', 'data-native-chat-composer-scope', 'data-native-chat-message-id', 'hidden', 'inert'] })
@@ -569,11 +643,11 @@
         try { endEdit(true) } finally { cleanupDom() }
       }
     })
-    window.__cueEdit = { rev: EDIT_REV, stop: () => {
+    features.edit = { stop: () => {
       editStopped = true
       unsubEditPref()
       mo.disconnect()
-      if (frame !== null) cancelAnimationFrame(frame)
+      if (frame !== null) resources.cancelFrame(frame)
       try { endEdit(true) } finally {
         document.removeEventListener('keydown', onKey, true)
         document.removeEventListener('keydown', onEsc, true)
@@ -581,7 +655,26 @@
         cleanupDom()
       }
     } }
-  }) }
+  })
+}
+function mountHistory({
+  features,
+  resources,
+  whenReady,
+  pref,
+  onPrefChange,
+  waitFor,
+  exitAnimation,
+  dismiss,
+  notify,
+  affectsSelector,
+  watchMountedTargets,
+  fiberPropsOf,
+  uiLang,
+  t,
+  recordError,
+  syncFlatRepoClasses,
+}) {
   // 4. 左の一覧に、閉じた会話も並べる（ChatGPT・Claude のように、開いているタブかどうかに関係なく全部出す）
   //    会話は「ワークツリー + セッション ID」で扱う。題名は表示にだけ使う。
   //      - 会話の一覧：Orca の履歴（window.api.aiVault.listSessions）
@@ -594,10 +687,7 @@
   //      b) Orca の一覧が行だけの形 → その一覧の中
   //      c) Orca の一覧が無い（開いている会話が 0 件）→ 自前の一覧。開閉は直前の Orca の一覧の状態を引き継ぐ
   //    並びは最後に使った順。開いている会話（Orca の行）も同じ順に並べ替える（CSS の order）
-  const HIST_REV = 54
-  if (window.__cueHist?.rev !== HIST_REV) { whenReady(() => {
-    const previousHistory = window.__cueHist
-    previousHistory?.stop?.()
+  whenReady(() => {
     const store = {
       get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v) } catch (e) { return d } },
       set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} },
@@ -649,66 +739,6 @@
       setOrder(item, order)
     }
 
-    // Orca の modulepreload から、チャンクのハッシュや短縮 export 名に依存せず探す。
-    const pickUniqueExport = (modules, pred) => {
-      const hits = new Set()
-      for (const m of modules) {
-        for (const v of Object.values(m)) {
-          try { if (pred(v)) hits.add(v) } catch {}
-        }
-      }
-      return hits.size === 1 ? hits.values().next().value : null
-    }
-    const pickUnique = (modules, pred) => pickUniqueExport(modules, (v) =>
-      typeof v === 'function' && pred(v, Function.prototype.toString.call(v)))
-    const pickStore = (modules) => pickUniqueExport(modules, (v) =>
-      typeof v?.getState === 'function' && 'unifiedTabsByWorktree' in v.getState())
-    const isHistoryOpener = (v, s) =>
-      v.length === 2 && /kind\s*:\s*[`'"]history[`'"]/.test(s) && /\bstructuredSession\s*:/.test(s)
-    const isCapabilityCheck = (v, s) =>
-      v.length >= 2 && /\{\s*supported\s*:/.test(s) && /\[0\]/.test(s) && !/\bruntimeId\s*:/.test(s)
-    const isSessionRpc = (v, s) => v.length === 3 && /agentSession\.rewind/.test(s) && /timeoutMs/.test(s)
-    const isCurrentRevision = (v, s) =>
-      v.length === 1 && /\.revision\b/.test(s) && /kind\s*:\s*[`'"]environment[`'"]/.test(s) && /\benvironmentId\s*:/.test(s)
-    const resolveSessionAdapter = (rpcMods, repoMods) => ({
-      currentRevision: pickUnique(rpcMods, isCurrentRevision),
-      matchRevision: pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /for\s*\(\s*;[^;]*\.has\([^;]*&&\s*![\w$]+\.has\(/.test(s) && /\.add\(/.test(s) && /\.get\(/.test(s)) || pickUnique(rpcMods, (v, s) => v.length === 2 && /\bnew Set\b/.test(s) && /\.has\(/.test(s) && /\.add\(/.test(s)),
-      hasCapability: pickUnique(rpcMods, isCapabilityCheck),
-      callRpc: pickUnique(repoMods, isSessionRpc),
-    })
-    const buildSessionOps = (adapter) => {
-      if (!adapter || ['currentRevision', 'matchRevision', 'hasCapability', 'callRpc'].some((k) => typeof adapter[k] !== 'function')) {
-        return { deleteSession: null, renameSession: null }
-      }
-      const resolveTarget = typeof adapter.resolveTarget === 'function' ? adapter.resolveTarget : resolveRuntimeTarget
-      const resolveRemoteOptions = async (target, session, capability) => {
-        if (target.kind !== 'environment') return undefined
-        const environmentId = target.environmentId
-        const revision = session.pairingRevision === undefined
-          ? adapter.currentRevision(environmentId) : adapter.matchRevision(environmentId, session.pairingRevision)
-        if (revision === undefined) throw new Error('host-unavailable')
-        if (capability && !await adapter.hasCapability(environmentId, capability)) throw new Error('host-unavailable')
-        return { expectedEnvironmentPairingRevision: revision }
-      }
-      return {
-        deleteSession: async (session) => {
-          if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-          const target = resolveTarget(session.hostId)
-          if (!target) throw new Error('host-unavailable')
-          const options = await resolveRemoteOptions(target, session, 'agentSession.delete.v1')
-          return adapter.callRpc(target, 'agentSession.delete', { sessionId: session.id }, options)
-        },
-        renameSession: async (session, name) => {
-          const trimmed = typeof name === 'string' ? name.trim() : ''
-          if (!trimmed) throw new Error('empty-name')
-          if (!session?.id || !session?.hostId) throw new Error('host-unavailable')
-          const target = resolveTarget(session.hostId)
-          if (!target) throw new Error('host-unavailable')
-          const options = await resolveRemoteOptions(target, session, null)
-          return adapter.callRpc(target, 'agentSession.rename', { sessionId: session.id, name: trimmed }, options)
-        },
-      }
-    }
     const orca = { store: null, open: null, deleteSession: null, renameSession: null }
     const diagnostics = {
       mode: 'pending',
@@ -740,39 +770,103 @@
         })
       }
     }
+    const invokeWorker = async (args, isCurrent = () => true) => {
+      const key = features.prefs?.pluginKey?.()
+      if (!key || !isCurrent()) return null
+      let timer
+      try {
+        return await Promise.race([
+          window.UIRuntime.invoke(key, 'search-cjk-sessions', args, 3000),
+          new Promise(resolve => { timer = resources.timeout(() => resolve(null), 3000, () => resolve(null)) }),
+        ])
+      } catch {
+        return null
+      } finally {
+        resources.clear(timer)
+      }
+    }
     const loadOrca = async () => {
       let adapter = null
       if (window.__cueTestOrca) {
         Object.assign(orca, window.__cueTestOrca)
         if (window.__cueTestOrca.deleteAdapter) {
           adapter = window.__cueTestOrca.deleteAdapter
-          Object.assign(orca, buildSessionOps(adapter))
+          Object.assign(orca, window.UIRuntime.orca.buildSessionOps(adapter))
         }
         updateDiagnostics(adapter, false)
         return
       }
-      const hrefs = preloadedUrls()
-      const loadOr = (primary, fallback) => importPreloadedOr(hrefs, primary, fallback)
-      const [storeMods, openMods, rpcMods, repoMods] = await Promise.all([
-        importPreloadedBy(hrefs, /\/client-[^/]+\.js$/),
-        loadOr(/\/open-existing-structured-session-[^/]+\.js$/, /\/App-[^/]+\.js$/),
-        loadOr(/\/runtime-rpc-call-(?!queue-)[^/]+\.js$/, /\/client-[^/]+\.js$/),
-        loadOr(/\/repo-removal-[^/]+\.js$/, /\/client-[^/]+\.js$/),
-      ])
-      orca.store = workspaceStore() || pickStore(storeMods)
-      orca.open = pickUnique(openMods, isHistoryOpener)
-      adapter = resolveSessionAdapter(rpcMods, repoMods)
-      Object.assign(orca, buildSessionOps(adapter))
-      updateDiagnostics(adapter, hrefs.length > 0)
+      const host = await window.UIRuntime.orca.loadHistory(invokeWorker)
+      orca.store = host.store
+      orca.open = host.open
+      adapter = host.adapter
+      Object.assign(orca, window.UIRuntime.orca.buildSessionOps(adapter))
+      updateDiagnostics(adapter, host.hasPreloads)
     }
-    // 開いている会話タブ（tab id -> { sid, wid }）
+    // 開いている会話タブ（tab id -> { sid, wid, title, agent, hostId }）
     const agentTabs = (tabGroups = readOrcaState()?.unifiedTabsByWorktree) => {
       const m = new Map()
       for (const [wid, list] of Object.entries(tabGroups || {})) {
         if (!Array.isArray(list)) continue
-        for (const t of list) if (t && t.contentType === 'agent-session' && t.entityId) m.set(t.id, { sid: t.entityId, wid: t.worktreeId || wid })
+        for (const t of list) {
+          if (t && t.contentType === 'agent-session' && t.entityId) {
+            const title = (t.customLabel || t.title || '').trim()
+            const agent = t.agentSessionAgent || t.agent || ''
+            m.set(t.id, { sid: t.entityId, wid: t.worktreeId || wid, title, agent, hostId: t.executionHostId })
+          }
+        }
       }
       return m
+    }
+    const normalizeWorkspaceId = (id) => typeof id === 'string' ? id.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : ''
+    const sameWorkspaceId = (a, b) => a === b || (Boolean(a && b) && normalizeWorkspaceId(a) === normalizeWorkspaceId(b))
+    const recentClosedByWt = new Map() // wid -> Map(sid -> { session, expiresAt })
+    const knownOpenByTabId = new Map() // tabId -> { sid, wid, title, agent, hostId }
+    const recordClosedTabs = (currentTabs) => {
+      const now = Date.now()
+      let closedAny = false
+      for (const [tabId, prev] of knownOpenByTabId) {
+        if (currentTabs.has(tabId)) continue
+        knownOpenByTabId.delete(tabId)
+        if (!prev?.wid || !prev?.sid) continue
+        closedAny = true
+        const existing = sessionsByWt.get(prev.wid)
+        if (existing?.some((s) => s.id === prev.sid)) continue
+        if (!prev.title) continue
+        let bucket = recentClosedByWt.get(prev.wid)
+        if (!bucket) { bucket = new Map(); recentClosedByWt.set(prev.wid, bucket) }
+        bucket.set(prev.sid, {
+          session: {
+            id: prev.sid,
+            title: prev.title,
+            agent: prev.agent || '',
+            hostId: prev.hostId,
+            at: now,
+            ss: { workspaceId: prev.wid, sessionId: prev.sid },
+          },
+          expiresAt: now + 15000,
+        })
+      }
+      for (const [tabId, info] of currentTabs) {
+        const prev = knownOpenByTabId.get(tabId)
+        knownOpenByTabId.set(tabId, { ...info, title: info.title || prev?.title || '' })
+      }
+      return closedAny
+    }
+    const sessionsForWt = (wid) => {
+      const base = sessionsByWt.get(wid)
+      const pending = recentClosedByWt.get(wid)
+      if (!pending || !pending.size) return base
+      const now = Date.now()
+      const baseIds = new Set((base || []).map((s) => s.id))
+      const extras = []
+      for (const [sid, entry] of pending) {
+        if (baseIds.has(sid) || entry.expiresAt <= now) pending.delete(sid)
+        else extras.push(entry.session)
+      }
+      if (!pending.size) recentClosedByWt.delete(wid)
+      if (!extras.length) return base
+      return [...extras, ...(base || [])].sort((a, b) => b.at - a.at)
     }
     const readOrcaState = () => {
       try { return orca.store?.getState?.() } catch { return undefined }
@@ -794,26 +888,9 @@
     let workerSessionIds = new Set()
     const worktreeIds = () => [...new Set([...document.querySelectorAll(WT_SEL)].map((e) => e.dataset.worktreeId))]
     const refreshWorkerSessions = async (isCurrent) => {
-      const plugins = window.api?.plugins
-      const prefs = window.__cuePrefs
-      const run = typeof plugins?.runCommand === 'function'
-      if ((!run && typeof plugins?.invokeCommand !== 'function') || !prefs?.resolvePluginKey) return
-      let timer, expired = false
-      const request = async () => {
-        const key = await prefs.resolvePluginKey()
-        if (!key || expired || !isCurrent()) return
-        const args = { op: 'list-worker-sessions' }
-        return run ? plugins.runCommand(key, 'search-cjk-sessions', args)
-          : window.UIRuntime.invoke(key, 'search-cjk-sessions', args, 3000)
-      }
-      try {
-        const result = await Promise.race([request(), new Promise((resolve) => { timer = setTimeout(resolve, 3000) })])
-        if (isCurrent() && result?.ok && Array.isArray(result.sessionIds)) {
-          workerSessionIds = new Set(result.sessionIds.filter((id) => typeof id === 'string'))
-        }
-      } catch {} finally {
-        expired = true
-        clearTimeout(timer)
+      const result = await invokeWorker({ op: 'list-worker-sessions' }, isCurrent)
+      if (isCurrent() && result?.ok && Array.isArray(result.sessionIds)) {
+        workerSessionIds = new Set(result.sessionIds.filter((id) => typeof id === 'string'))
       }
     }
     const fetchAll = async () => {
@@ -830,20 +907,37 @@
         const worker = async () => {
           while (cursor < targets.length) {
             if (!isCurrent() || document.visibilityState !== 'visible') break
-            const { id, path } = targets[cursor++]
+            const idx = cursor++
+            const { id, path } = targets[idx]
             try {
-              const r = await api.listSessions({ limit: 200, scopePaths: [path], includeAntigravityIdeSessions: false })
+              let timer
+              const r = await Promise.race([
+                api.listSessions({
+                  limit: 200,
+                  scopePaths: [path],
+                  scopeOnly: true,
+                  includeAntigravityIdeSessions: false,
+                  requestToken: `cue-hist-${generation}-${idx}`,
+                }),
+                new Promise((_, reject) => { timer = resources.timeout(() => reject(new Error('listSessions-timeout')), 8000, () => reject(new Error('aborted'))) }),
+              ]).finally(() => resources.clear(timer))
               if (!isCurrent()) break
-              const list = (r.sessions || []).filter((x) => x.structuredSession?.workspaceId === id &&
+              const list = (r?.sessions || []).filter((x) => sameWorkspaceId(x.structuredSession?.workspaceId, id) &&
                 !workerSessionIds.has(x.structuredSession.sessionId))
-                .map((x) => ({ id: x.structuredSession.sessionId, title: (x.title || '').trim(), agent: x.agent, hostId: x.executionHostId, pairingRevision: x.hostPairingRevision, at: Date.parse(x.updatedAt || x.modifiedAt || x.createdAt) || 0, ss: x.structuredSession }))
+                .map((x) => ({ id: x.structuredSession.sessionId, title: (x.title || '').trim(), agent: x.agent, hostId: x.executionHostId, pairingRevision: x.hostPairingRevision, at: Date.parse(x.updatedAt || x.modifiedAt || x.createdAt) || 0, ss: { ...x.structuredSession, workspaceId: id } }))
                 .filter((x) => x.title)
                 .sort((a, b) => b.at - a.at)
               sessionsByWt.set(id, list)
-            } catch (e) {}
+            } catch (e) {
+              recordError?.('left-column.listSessions', e)
+              console.warn('[Chat UI Enhance] listSessions failed:', id, e)
+            }
           }
         }
         await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker))
+      } catch (e) {
+        recordError?.('left-column.fetchAll', e)
+        console.warn('[Chat UI Enhance] fetchAll failed:', e)
       } finally {
         fetching = false
         if (isCurrent()) render()
@@ -853,8 +947,8 @@
     let fetchTimer = null
     const scheduleFetch = (delay) => {
       if (!historyActive()) return
-      clearTimeout(fetchTimer)
-      fetchTimer = setTimeout(() => { fetchTimer = null; void fetchAll() }, delay)
+      resources.clear(fetchTimer)
+      fetchTimer = resources.timeout(() => { fetchTimer = null; void fetchAll() }, delay)
     }
 
     // ---- 閉じた会話の行（Orca の行と同じ形を自前で組む。Orca の行は複製しない）----
@@ -968,6 +1062,21 @@
       if (at >= todayStart - 30 * day) return '30 日以内'
       return 'それ以前'
     }
+    const parseDomOlderAt = (row, nowMs) => {
+      const txt = (row?.querySelector?.('.tabular-nums')?.textContent || '').trim()
+      if (!txt) return null
+      const m = /^(\d+)\s*(d|w|mo|y|日|週|ヶ月|か月|年)$/i.exec(txt)
+      if (!m) return null
+      const n = Number(m[1])
+      if (!Number.isFinite(n) || n <= 0) return null
+      const unit = m[2].toLowerCase()
+      const day = 86400000
+      const mult = (unit === 'd' || unit === '日') ? day
+        : (unit === 'w' || unit === '週') ? 7 * day
+        : (unit === 'mo' || unit === 'ヶ月' || unit === 'か月') ? 30 * day
+        : 365 * day
+      return nowMs - n * mult
+    }
     const SEEN_KEY = 'cue:seen-status'
     const DISMISSABLE_STATES = new Set(['failed', 'interrupted', 'unconfirmed', 'unverifiable'])
     const DOM_STATE_MAP = new Map([
@@ -1011,7 +1120,7 @@
         const e = rowModel.entry
         if (e) {
           stamp = e.stateStartedAt ?? e.updatedAt ?? stamp
-          if (e.queuedMessageCount > 0 || e.pendingQueueCount > 0 || e.rateLimitRetryAt) queued = true
+          if (e.queuedMessageCount > 0) queued = true
         }
       }
       try {
@@ -1020,7 +1129,7 @@
         if (entry) {
           if (!state) state = entry.state || entry.payload?.state || null
           if (stamp === null) stamp = entry.stateStartedAt ?? entry.mainAgent?.stateStartedAt ?? entry.payload?.mainAgent?.stateStartedAt ?? entry.updatedAt ?? entry.timing?.updatedAt ?? null
-          if (entry.queuedMessageCount > 0 || entry.pendingQueueCount > 0 || entry.rateLimitRetryAt) queued = true
+          if (entry.queuedMessageCount > 0) queued = true
         }
       } catch {}
       if (!state && dot) {
@@ -1064,7 +1173,7 @@
     const orcaItemsOf = (box) => [...box.children].filter((c) => !c.classList.contains('cue-closed-row') && !c.classList.contains('cue-date-sep'))
       .map((c) => ({ item: c, row: c.matches(ROW_SEL) ? c : c.querySelector(ROW_SEL) })).filter((x) => x.row)
 
-    const cleanupDom = (clearLegacyOrder = false, clearFlat = false) => {
+    const cleanupDom = () => {
       cancelModal?.()
       closeMenu()
       document.querySelectorAll('.cue-fold-toggle, .cue-closed-row, .cue-date-sep, .cue-hist-own, .cue-history-menu, .cue-confirm, .cue-row-actions').forEach((el) => el.remove())
@@ -1073,15 +1182,9 @@
       for (const el of document.querySelectorAll(classes.map((name) => '.' + name).join(', '))) {
         el.classList.remove(...classes)
       }
-      if (clearFlat || !window.__cueNewChat) syncFlatRepoClasses(document, null, () => false)
+      if (!features.newChat) syncFlatRepoClasses(document, null, () => false)
       for (const [item, order] of originalOrders) setOrder(item, order)
       originalOrders.clear()
-      if (!clearLegacyOrder) return
-      for (const wt of document.querySelectorAll(WT_SEL)) {
-        const list = wt.querySelector('[data-compact-agent-list]')
-        const box = list && placeOf(list).box
-        if (box) for (const { item } of orcaItemsOf(box)) setOrder(item, '')
-      }
     }
 
     // ---- 描く（何度呼んでも同じ結果。変わったところだけ触る）----
@@ -1102,6 +1205,7 @@
       }
       if (iconsChanged) store.set(ICON_KEY, Object.fromEntries(icons))
       const tabs = idMode() ? agentTabs() : null
+      if (tabs) recordClosedTabs(tabs)
       const nowDate = new Date()
       const todayStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime()
       let currentFocusedSid = null
@@ -1110,7 +1214,7 @@
       for (const wt of document.querySelectorAll(WT_SEL)) {
         const wid = wt.getAttribute('data-worktree-id')
         const isFlat = wt.classList.contains('cue-flat-wt')
-        const sessions = sessionsByWt.get(wid)
+        const sessions = sessionsForWt(wid)
         const card = wt.querySelector('[data-worktree-card-surface]')
         const orcaList = wt.querySelector('[data-compact-agent-list]')
         let own = wt.querySelector('.cue-hist-own')
@@ -1140,7 +1244,7 @@
             own.className = 'cue-hist-own flex flex-col gap-0.5 -mt-1'
             own.setAttribute('role', 'tree')
             // Orca の一覧と同じく、押したときに見出し（ワークツリーの選択・ドラッグ）へ伝わらないようにする
-            for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick']) own.addEventListener(ev, (e) => e.stopPropagation())
+            for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick']) resources.listen(own, ev, (e) => e.stopPropagation())
             ;((head && head.parentElement) || wt).appendChild(own)
           }
           const ownHidden = isFlat ? false : folded.has(wid)
@@ -1158,7 +1262,7 @@
             toggle = document.createElement('button')
             toggle.type = 'button'
             toggle.className = 'cue-fold-toggle'
-            for (const ev of ['pointerdown', 'mousedown', 'dblclick']) toggle.addEventListener(ev, ev => ev.stopPropagation())
+            for (const ev of ['pointerdown', 'mousedown', 'dblclick']) resources.listen(toggle, ev, ev => ev.stopPropagation())
           }
           if (title && !title.closest('button, a') && title.parentElement === head) {
             if (title.nextElementSibling !== toggle) title.after(toggle)
@@ -1185,6 +1289,26 @@
           }
           if (archivedChanged) store.set(ARCHIVE_KEY, [...archivedSet])
         }
+        const items = orcaItemsOf(box)
+        const nowMs = Date.now()
+        const openDomOlderAt = new Map()
+        const openExtraSessions = []
+        const sessionIds = new Set(sessions.map((s) => s.id))
+        if (tabs) {
+          for (const { row } of items) {
+            const t = sessionIdOfRow(row, tabs)
+            if (!t?.sid) continue
+            const domAt = parseDomOlderAt(row, nowMs)
+            if (domAt != null) openDomOlderAt.set(t.sid, domAt)
+            if (!sessionIds.has(t.sid) && !workerSessionIds.has(t.sid)) {
+              const ak = archiveKey(wid, t.sid)
+              if (!archivedSet.has(ak)) {
+                openExtraSessions.push({ id: t.sid, title: titleOf(row), at: domAt ?? nowMs, _openOnly: true })
+                sessionIds.add(t.sid)
+              }
+            }
+          }
+        }
         const activeSessions = []
         const archivedSessions = []
         for (const s of sessions) {
@@ -1194,9 +1318,13 @@
             if (!openIds.has(s.id)) justArchived.delete(ak)
             archivedSessions.push(s)
           } else {
-            activeSessions.push(s)
+            const domAt = openDomOlderAt.get(s.id)
+            const domIsMultiDay = domAt != null && (nowMs - domAt) >= 2 * 86400000
+            activeSessions.push(domIsMultiDay && s.at >= todayStart ? { ...s, at: domAt } : s)
           }
         }
+        if (openExtraSessions.length) activeSessions.push(...openExtraSessions)
+        if (openDomOlderAt.size || openExtraSessions.length) activeSessions.sort((a, b) => b.at - a.at)
 
         // ピン留めを先頭に並べ、日付区切りを計算する（ピン留めがあるとき、または 4 件以上かつ 2 期間以上のときに出す）
         const pinnedList = [], unpinnedList = []
@@ -1233,7 +1361,6 @@
 
         // 開いている会話（Orca の行）を特定して、同じ順に並べ替える
         const rank = new Map(ordered.map((s, i) => [s.id, i]))
-        const items = orcaItemsOf(box)
         if (items.length) {
           const wc = items[0].item.matches(ROW_SEL) ? '' : items[0].item.className.trim()
           if (wc !== wrapClass) {
@@ -1255,6 +1382,17 @@
         if (tabs) {
           for (const { item, row } of items) {
             const t = sessionIdOfRow(row, tabs)
+            if (t) {
+              const rowTitle = titleOf(row)
+              const rowAgent = row.querySelector('[data-agent-icon]')?.getAttribute('data-agent-icon') || ''
+              for (const [tabId, meta] of knownOpenByTabId) {
+                if (meta.sid === t.sid && meta.wid === t.wid) {
+                  if (rowTitle && !meta.title) meta.title = rowTitle
+                  if (rowAgent && !meta.agent) meta.agent = rowAgent
+                  break
+                }
+              }
+            }
             const archived = !!(t?.sid && isArchived(wid, t.sid))
             if (item.classList.contains('cue-archived-hidden') !== archived) item.classList.toggle('cue-archived-hidden', archived)
             setOpenOrder(item, orderFor(t && rank.has(t.sid) ? rank.get(t.sid) : -1))
@@ -1278,7 +1416,7 @@
             const hasUnique = !!(t?.sid && t.wid === wid && uniqueSessionIds.has(t.sid))
             syncRowActions(row, hasUnique ? (canCloseTabs ? 'open' : 'closed') : null)
           }
-          want = ordered.map((s, i) => [s, useDateSeps ? i * 2 + 1 : i, false]).filter(([s]) => !openIds.has(s.id))
+          want = ordered.map((s, i) => [s, useDateSeps ? i * 2 + 1 : i, false]).filter(([s]) => !s._openOnly && !openIds.has(s.id))
         } else {
           // 旧方式：題名で照合（同じ題名が複数あるときは、開いている数だけ新しい順に伏せる）
           const openLeft = new Map(), firstRank = new Map()
@@ -1411,8 +1549,8 @@
           const activeWorktree = () => { try { return orca.store?.getState?.()?.activeWorktreeId } catch { return undefined } }
           const initial = activeWorktree()
           const timeout = new Promise((resolve) => {
-            timeoutId = setTimeout(() => { timedOut = true; resolve('timeout') }, 20000)
-            cancelReopen = () => { clearTimeout(timeoutId); resolve('cancelled') }
+            timeoutId = resources.timeout(() => { timedOut = true; resolve('timeout') }, 20000, () => resolve('cancelled'))
+            cancelReopen = () => { resources.clear(timeoutId); resolve('cancelled') }
           })
           const r = await Promise.race([reopenById(s, wid, isCancelled), timeout])
           if (generation !== historyGeneration) return
@@ -1428,7 +1566,7 @@
           else if (r !== true) notify({ title: t('会話を開けませんでした', 'Could not open chat'), body: t('右サイドバーの「Agent」から開いてください。', 'Open it from the Agent panel in the right sidebar.') })
         }
       } finally {
-        clearTimeout(timeoutId)
+        resources.clear(timeoutId)
         cancelReopen = null
         if (!opened) recentlyReopened.delete(s.id)
         reopening = false
@@ -1472,10 +1610,10 @@
         resolve(v)
       }
       cancelModal = () => done(false)
-      wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) done(false) })
-      wrap.querySelector('.cue-confirm-cancel').addEventListener('click', () => done(false))
-      wrap.querySelector('.cue-confirm-ok').addEventListener('click', () => done(true))
-      document.addEventListener('keydown', key, true)
+      resources.listen(wrap, 'mousedown', (e) => { if (e.target === wrap) done(false) })
+      resources.listen(wrap.querySelector('.cue-confirm-cancel'), 'click', () => done(false))
+      resources.listen(wrap.querySelector('.cue-confirm-ok'), 'click', () => done(true))
+      resources.listen(document, 'keydown', key, true)
       document.body.appendChild(wrap)
       wrap.querySelector('.cue-confirm-cancel').focus()
     })
@@ -1520,10 +1658,10 @@
         done(next)
       }
       cancelModal = () => done(null)
-      wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) done(null) })
-      wrap.querySelector('.cue-confirm-cancel').addEventListener('click', () => done(null))
-      wrap.querySelector('.cue-rename-ok').addEventListener('click', submit)
-      document.addEventListener('keydown', key, true)
+      resources.listen(wrap, 'mousedown', (e) => { if (e.target === wrap) done(null) })
+      resources.listen(wrap.querySelector('.cue-confirm-cancel'), 'click', () => done(null))
+      resources.listen(wrap.querySelector('.cue-rename-ok'), 'click', submit)
+      resources.listen(document, 'keydown', key, true)
       document.body.appendChild(wrap)
       input.focus()
       input.select()
@@ -1646,7 +1784,7 @@
         wrap = document.createElement('span')
         wrap.className = 'cue-row-actions'
         for (const ev of ['pointerdown', 'mousedown', 'dblclick']) {
-          wrap.addEventListener(ev, (e) => { e.stopPropagation() })
+          resources.listen(wrap, ev, (e) => { e.stopPropagation() })
         }
         row.appendChild(wrap)
       }
@@ -1692,7 +1830,7 @@
         b.type = 'button'; b.className = 'cue-ctx-item ' + cls; b.setAttribute('role', 'menuitem')
         b.innerHTML = iconSvg + '<span></span>'
         b.lastChild.textContent = label
-        b.addEventListener('click', () => { closeMenu(true); onRun() })
+        resources.listen(b, 'click', () => { closeMenu(true); onRun() })
         return b
       }
       const archived = !!(wid && isArchived(wid, s.id))
@@ -1768,10 +1906,10 @@
       refreshQueued = false
       void fetchAll()
     }
-    document.addEventListener('click', onClick, true)
-    document.addEventListener('contextmenu', onContext, true)
-    document.addEventListener('keydown', onKey, true)
-    document.addEventListener('visibilitychange', onVisible)
+    resources.listen(document, 'click', onClick, true)
+    resources.listen(document, 'contextmenu', onContext, true)
+    resources.listen(document, 'keydown', onKey, true)
+    resources.listen(document, 'visibilitychange', onVisible)
 
     // ---- 更新のきっかけ ----
     const SIDEBAR = '[data-sidebar-projects-list]'
@@ -1800,7 +1938,7 @@
       refreshQueued ||= refresh
       if (frame !== null) return
       const generation = historyGeneration
-      frame = requestAnimationFrame(() => {
+      frame = resources.frame(() => {
         if (generation !== historyGeneration) return
         frame = null
         const refresh = refreshQueued
@@ -1835,6 +1973,9 @@
           previousState = state
           const refresh = state.unifiedTabsByWorktree !== previous?.unifiedTabsByWorktree
             && tabsChanged(state.unifiedTabsByWorktree)
+          if (refresh) {
+            if (recordClosedTabs(agentTabs(state.unifiedTabsByWorktree))) scheduleFetch(1500)
+          }
           if (refresh || state.agentStatusByPaneKey !== previous?.agentStatusByPaneKey
             || state.agentStatusEpoch !== previous?.agentStatusEpoch
             || state.activeWorktreeId !== previous?.activeWorktreeId
@@ -1849,34 +1990,34 @@
         attributeFilter: ['aria-expanded', 'data-focused-agent-pane', 'aria-label', 'data-worktree-id', 'data-tab-id'],
       }, onSidebarMutations, () => queueRender(worktreesChanged() || (!idMode() && tabsChanged())))
       if (typeof unsubStore !== 'function') unsubStore = null
-      slowTimer = setInterval(fetchAll, 60000) // 他の場所で増えた会話と、経過時間の表示を更新する
+      slowTimer = resources.interval(fetchAll, 60000) // 他の場所で増えた会話と、経過時間の表示を更新する
       void fetchAll()
     }
     const stopUpdates = () => {
       updating = false
       historyGeneration++
       again = false
-      clearInterval(slowTimer)
-      clearTimeout(fetchTimer)
+      resources.clear(slowTimer)
+      resources.clear(fetchTimer)
       fetchTimer = null
       cancelReopen?.()
       unsubStore?.()
       unsubStore = null
       sidebarObserver?.disconnect()
       sidebarObserver = null
-      if (frame !== null) cancelAnimationFrame(frame)
+      if (frame !== null) resources.cancelFrame(frame)
       frame = null
       refreshQueued = false
       cleanupDom()
     }
-    cleanupDom(previousHistory?.rev < HIST_REV)
+    cleanupDom()
     const unsubHistPref = onPrefChange(() => {
       if (historyActive()) {
         if (updating) render()
         else startUpdates()
       } else if (updating) stopUpdates()
     })
-    const ready = Promise.all([loadOrca().catch(() => {}), window.__cuePrefs?.ready]).then(() => {
+    const ready = Promise.all([loadOrca().catch(() => {}), features.prefs?.ready]).then(() => {
       historyReady = true
       startUpdates()
     })
@@ -1892,7 +2033,8 @@
       queueRender(false)
       return true
     }
-    window.__cueHist = { rev: HIST_REV, orca, ready, diagnostics, expandWorktree, stop: () => {
+    const getSessionTitle = (wid, sid) => sessionsByWt.get(wid)?.find((s) => s.id === sid)?.title || ''
+    features.history = { orca, ready, diagnostics, expandWorktree, getSessionTitle, stop: () => {
       historyStopped = true
       closeMenu()
       unsubHistPref()
@@ -1902,11 +2044,23 @@
       document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('visibilitychange', onVisible)
     } }
-  }) }
+  })
+}
+function mountSearch({
+  features,
+  resources,
+  whenReady,
+  pref,
+  onPrefChange,
+  sidebarSearchSelector,
+  notify,
+  affectsSelector,
+  watchMountedTargets,
+  uiLang,
+  t,
+}) {
   // 8. 左カラムのセッション検索に SQLite の部分一致を加える。
-  const VAULT_SEARCH_REV = 7
-  if (window.__cueVaultSearch?.rev !== VAULT_SEARCH_REV) { whenReady(() => {
-    window.__cueVaultSearch?.stop?.()
+  whenReady(() => {
 
     const shellSelector = '[data-sidebar-content-shell]'
     const viewportSelector = '[data-sidebar-content-viewport]'
@@ -1914,7 +2068,7 @@
     const localHost = 'local'
     const hasCjk = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff60]/
     const formatDate = (date) => new Intl.DateTimeFormat(uiLang() === 'ja' ? 'ja-JP' : 'en-US', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
-    const state = () => window.__cueHist?.orca?.store?.getState?.()
+    const state = () => features.history?.orca?.store?.getState?.()
     const pathKey = (value) => (value || '').replace(/\\/g, '/').replace(/(.)\/+$/, '$1').toLowerCase()
     const hostOf = (entry) => entry.executionHostId || entry.hostId || localHost
     const append = (parent, tag, className, content) => {
@@ -2016,20 +2170,16 @@
       if (!hasCjk.test(query) || (executionHostScope !== 'all' && executionHostScope !== localHost) ||
           (scope !== 'all' && !scopePaths.length)) return
       if (!plugins?.invokeCommand) return null
-      const prefs = window.__cuePrefs
-      if (!prefs?.pluginKey?.()) await prefs?.sync?.()
-      const key = prefs?.pluginKey?.() || await prefs?.resolvePluginKey?.()
-      const candidates = [...new Set([key, ...(prefs?.fallbackPluginKeys?.() || [])].filter(Boolean))]
-      for (const pluginKey of candidates) {
-        if (!current()) return
-        try {
-          const reply = await window.UIRuntime.invoke(pluginKey, 'search-cjk-sessions', { query, scopePaths, limit: 50 }, 10000)
-          // The plugin command bridge returns the handler's result.
-          if (typeof reply?.ok === 'boolean' && Array.isArray(reply.hits)) {
-            return reply.ok ? reply.hits.map((hit) => ({ ...hit, executionHostId: localHost, fromSqlite: true })) : null
-          }
-        } catch {}
-      }
+      const prefs = features.prefs
+      const pluginKey = prefs?.pluginKey?.()
+      if (!pluginKey || !current()) return null
+      try {
+        const reply = await window.UIRuntime.invoke(pluginKey, 'search-cjk-sessions', { query, scopePaths, limit: 50 }, 10000)
+        // The plugin command bridge returns the handler's result.
+        if (typeof reply?.ok === 'boolean' && Array.isArray(reply.hits)) {
+          return reply.ok ? reply.hits.map((hit) => ({ ...hit, executionHostId: localHost, fromSqlite: true })) : null
+        }
+      } catch {}
       return null
     }
 
@@ -2097,7 +2247,7 @@
     let stopped = false, enabled = false, nextId = 0
 
     function mountSearch(viewport, searchBlock, nativeButton) {
-      const listeners = new AbortController()
+      const listeners = resources.controller()
       const { signal } = listeners
       const id = 'cue-vs-list-' + ++nextId
       const box = append(null, 'div', 'cue-vs-box')
@@ -2216,7 +2366,7 @@
           }
           if (!active) return
           if (structured) {
-            const orca = window.__cueHist?.orca
+            const orca = features.history?.orca
             const initial = state()
             let result
             const status = await orca?.open?.(structured, {
@@ -2311,7 +2461,7 @@
         query = nextQuery
         contextKey = nextKey
         const request = ++reqId
-        clearTimeout(timer)
+        resources.clear(timer)
         panel.hidden = !query
         input.setAttribute('aria-expanded', String(Boolean(query)))
         syncSidebar()
@@ -2333,7 +2483,7 @@
           searchNative(nextQuery, context).then((hits) => complete(0, hits), () => complete(0, null))
           searchSqlite(nextQuery, context, current).then((hits) => complete(1, hits), () => complete(1, null))
         }
-        if (delay) timer = setTimeout(run, delay)
+        if (delay) timer = resources.timeout(run, delay)
         else run()
       }
       const clearQuery = () => {
@@ -2349,17 +2499,17 @@
           updateSearch(0)
         }
       }
-      input.addEventListener('input', (event) => {
+      resources.listen(input, 'input', (event) => {
         if (!composing && !event.isComposing) updateSearch(180)
       }, { signal })
-      input.addEventListener('compositionstart', () => { composing = true }, { signal })
-      input.addEventListener('compositionend', () => { composing = false; updateSearch(180) }, { signal })
-      clear.addEventListener('click', clearQuery, { signal })
-      scopeGroup.addEventListener('click', (event) => {
+      resources.listen(input, 'compositionstart', () => { composing = true }, { signal })
+      resources.listen(input, 'compositionend', () => { composing = false; updateSearch(180) }, { signal })
+      resources.listen(clear, 'click', clearQuery, { signal })
+      resources.listen(scopeGroup, 'click', (event) => {
         const button = event.target.closest('.cue-vs-scope-btn')
         if (button) setScope(button)
       }, { signal })
-      results.addEventListener('click', (event) => {
+      resources.listen(results, 'click', (event) => {
         const row = event.target.closest('.cue-vs-row')
         if (!row) return
         selectRow(Number(row.dataset.index))
@@ -2389,14 +2539,14 @@
         event.preventDefault()
         event.stopPropagation()
       }
-      box.addEventListener('keydown', onKey, { signal })
-      panel.addEventListener('keydown', onKey, { signal })
+      resources.listen(box, 'keydown', onKey, { signal })
+      resources.listen(panel, 'keydown', onKey, { signal })
       const transferFocus = document.activeElement === nativeButton
       updateSearch(0)
       if (transferFocus) input.focus()
       const syncContext = () => { if (query && scope !== 'all' && !composing) updateSearch(0) }
       return {
-        nativeButton, viewport, searchBlock,
+        nativeButton, viewport, searchBlock, box, panel,
         mounted: () => box.isConnected && panel.isConnected,
         owns: (node) => box.contains(node) || panel.contains(node),
         panelOpen: () => !panel.hidden,
@@ -2408,7 +2558,7 @@
         stop: () => {
           active = false
           reqId++
-          clearTimeout(timer)
+          resources.clear(timer)
           listeners.abort()
           const transfer = box.contains(document.activeElement) || panel.contains(document.activeElement)
           box.remove()
@@ -2420,7 +2570,7 @@
     }
 
     const watchContext = () => {
-      const source = window.__cueHist?.orca?.store
+      const source = features.history?.orca?.store
       if (source === observedStore) return
       unsubscribeStore?.()
       observedStore = source
@@ -2437,13 +2587,26 @@
     let scanFrame = null
     const scheduleScan = () => {
       if (scanFrame !== null || !enabled || stopped) return
-      scanFrame = requestAnimationFrame(() => {
+      scanFrame = resources.frame(() => {
         scanFrame = null
         scan()
       })
     }
+    const cleanupOrphans = (keepMount = null) => {
+      for (const el of document.querySelectorAll('.cue-vs-box')) {
+        if (!keepMount || el !== keepMount.box) el.remove()
+      }
+      for (const el of document.querySelectorAll('.cue-vs-panel')) {
+        if (!keepMount || el !== keepMount.panel) el.remove()
+      }
+      if (!keepMount) {
+        for (const el of document.querySelectorAll('.cue-vs-native-hidden')) {
+          el.classList.remove('cue-vs-native-hidden')
+        }
+      }
+    }
     const scan = () => {
-      if (scanFrame !== null) cancelAnimationFrame(scanFrame)
+      if (scanFrame !== null) resources.cancelFrame(scanFrame)
       scanFrame = null
       if (!enabled || stopped) return
       const shell = document.querySelector(shellSelector)
@@ -2456,6 +2619,7 @@
         mount.stop()
         mount = null
       }
+      cleanupOrphans(mount)
       if (searchBlock && !mount) mount = mountSearch(viewport, searchBlock, nativeButton)
       else mount?.sync()
       if (mount) watchContext()
@@ -2481,7 +2645,7 @@
       )
     }
     const teardown = () => {
-      if (scanFrame !== null) cancelAnimationFrame(scanFrame)
+      if (scanFrame !== null) resources.cancelFrame(scanFrame)
       scanFrame = null
       watcher?.disconnect()
       watcher = null
@@ -2489,7 +2653,9 @@
       observedStore = unsubscribeStore = null
       mount?.stop()
       mount = null
+      cleanupOrphans(null)
     }
+    cleanupOrphans(null)
     const applyPref = () => {
       const next = pref('enableJapaneseSearch')
       if (stopped || enabled === next) return
@@ -2497,27 +2663,44 @@
       if (!enabled) { teardown(); return }
       ensureWatcher()
       scan()
-      void window.__cueHist?.ready?.then(() => {
+      void features.history?.ready?.then(() => {
         if (enabled && !stopped && mount) watchContext()
       })
     }
     const unsubscribe = onPrefChange(applyPref)
-    window.__cueVaultSearch = {
-      rev: VAULT_SEARCH_REV,
+    features.vaultSearch = {
       stop: () => {
         stopped = true
         unsubscribe()
         teardown()
       },
     }
-    const prefsReady = window.__cuePrefs?.ready
+    const prefsReady = features.prefs?.ready
     if (prefsReady) void Promise.resolve(prefsReady).then(applyPref, applyPref)
     else applyPref()
-  }) }
+  })
+}
+function mountNewChat({
+  features,
+  resources,
+  whenReady,
+  pref,
+  onPrefChange,
+  sidebarSearchSelector,
+  dismiss,
+  notify,
+  affectsSelector,
+  isLiveOutput,
+  watchMountedTargets,
+  fiberPropsOf,
+  uiLang,
+  t,
+  isProjectWorktreeBlocked,
+  syncFlatRepoClasses,
+}) {
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
-  const NEW_CHAT_REV = 22
-  if (window.__cueNewChat?.rev !== NEW_CHAT_REV) { whenReady(() => {
-    window.__cueNewChat?.stop?.()
+  whenReady(() => {
+    const { parseRowHost, workspaceKindOf } = window.UIRuntime.orca
 
     const shellSelector = '[data-sidebar-content-shell]'
     const worktreeSelector = '[data-sidebar-projects-list] [data-worktree-id][role="option"]'
@@ -2526,8 +2709,9 @@
     const paneHostSelector = '[data-retained-pane-host], [data-workspace-shell-content]'
     const homeGroupSelector = '[data-workspace-shell-content]'
     const tabStripSelector = '[data-tab-group-strip-id] .terminal-tab-strip'
+    const globalTabStripSelector = '.cue-gt-strip'
     const titlebarTabsSelector = '.titlebar #titlebar-tabs'
-    const navigationSelector = '.compact-agent-row, .terminal-tab-strip [data-tab-id]'
+    const navigationSelector = '.compact-agent-row, .terminal-tab-strip [data-tab-id], .cue-gt-tab'
     const byWorktreeKey = 'cue:last-agent-by-wt'
     const lastAgentKey = 'cue:last-agent'
     const draftKey = 'cue:new-chat-draft'
@@ -2576,81 +2760,14 @@
       } catch {}
     }
     const error = (title = t('新しいチャットを開けませんでした', 'Could not open new chat')) => notify({ title, compact: true, autoCloseMs: 2500 })
-    const quickLaunch = () => window.__cuePrefs?.get?.('enableNewChatQuickLaunch') === true
-
-    const pickUnique = (values, matches) => {
-      const hits = new Set(values.filter((value) => {
-        try { return matches(value) } catch { return false }
-      }))
-      return hits.size === 1 ? hits.values().next().value : null
-    }
-    const fnSource = (value) => Function.prototype.toString.call(value)
-    const fnWith = (values, ...patterns) => pickUnique(values, (value) =>
-      typeof value === 'function' && patterns.every((pattern) => typeof pattern === 'function' ? pattern(value, fnSource(value)) : pattern.test(fnSource(value))))
+    const quickLaunch = () => features.prefs?.get?.('enableNewChatQuickLaunch') === true
 
     const loadOrca = async () => {
-      const urls = preloadedUrls()
-      const importBy = (pattern) => importPreloadedBy(urls, pattern, true)
-      const exportsOf = (mods) => mods.flatMap((mod) => Object.values(mod))
-      const importOr = (primary, fallback) => importPreloadedOr(urls, primary, fallback, true)
-      const [storeMods, launchMods, repoMods, detectMods, prefMods, availMods, providerMods, statusMods, catalogMods] = await Promise.all([
-        importBy(/\/client-[\w$-]+\.js$/),
-        importOr(/\/launch-agent-in-new-tab-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
-        importOr(/\/repo-removal-[\w$-]+\.js$/, /\/client-[\w$-]+\.js$/),
-        importOr(/\/agent-detection-target-inventory-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
-        importOr(/\/use-host-agent-launch-preferences-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
-        importOr(/\/host-chat-program-acquisition-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
-        importOr(/\/chat-provider-agents-[\w$-]+\.js$/, /\/worktree-activation-[\w$-]+\.js$/),
-        importBy(/\/runtime-status-owner-[\w$-]+\.js$/),
-        importBy(/\/agent-catalog-[\w$-]+\.js$/),
-      ])
-      const storeExports = exportsOf(storeMods)
-      const launchExports = exportsOf(launchMods)
-      const repoExports = exportsOf(repoMods)
-      const detectExports = exportsOf(detectMods)
-      const prefExports = exportsOf(prefMods)
-      const availabilityExports = exportsOf(availMods)
-      const providerExports = exportsOf(providerMods)
-      const statusExports = exportsOf(statusMods)
-      const catalogExports = exportsOf(catalogMods)
-
-      const store = workspaceStore() || pickUnique(storeExports, (value) =>
-        typeof value?.subscribe === 'function' && typeof value?.getState === 'function' &&
-        'activeWorktreeId' in value.getState() && 'unifiedTabsByWorktree' in value.getState())
-      // launch-agent-in-new-tab-*.js in modulepreload exports launchAgentInNewTabWithOutcome under a minified name.
-      const launch = fnWith(launchExports, (v) => v.length === 1, /\.agent\b/, /\btry\s*\{/, /\bcatch\b/)
-      const rpc = fnWith(repoExports, (v) => v.length === 3, /agentSession\.rewind/, /timeoutMs/)
-      const focus = fnWith(storeExports, /\.cancel\(\)/, /\.reclaim\(/, /pointerdown/, /\brequest\s*:/)
-      const terminalFocus = fnWith(storeExports, /requestAnimationFrame\(/, /data-terminal-chat-view/, /\.xterm-helper-textarea/, /shouldFocus/)
-      const detectedIdsFallback = fnWith(detectExports, (v) => v.length === 2, /return\s+[\w$]+\?[\w$]+\([\w$]+,[\w$]+\):null/)
-      const detectedInventory = fnWith(detectExports, (v) => v.length === 2, /\bids\s*:\s*null/, /[`'"]unresolved[`'"]/)
-        || (detectedIdsFallback ? (context, wid) => ({ ids: detectedIdsFallback(context, wid) ?? null }) : null)
-      const detect = fnWith(detectExports, (v) => v.length === 2, /Promise\.resolve\(\[\]\)/, (v, s) => !/listSessions/.test(s))
-      // The host selector also returns {kind, worktreeId}. Preferences delegates with that object.
-      const preferences = fnWith(prefExports, (v) => v.length === 2, /\breturn\s+[\w$]+\(\s*[\w$]+\s*,\s*\{\s*kind\s*:/, /\bworktreeId\b/, (v, s) => !/JSON\.stringify/.test(s))
-      const available = fnWith(availabilityExports, /\bexecutionHostId\b/, /\.filter\(/, /\bnew Set\b/)
-      const programStatus = fnWith(availabilityExports, /\bprogram\s*:/, /\bchatEligibility\s*:/, /\bcatalogReady\s*:/)
-      const availabilityTarget = fnWith(availabilityExports, /\bowner\s*:/, /\.worktreeId\b/, /[`'"]ssh:[`'"]/)
-      const watchAvailability = fnWith(availabilityExports, /\.executionHostId\b/, /\.runtimeId\b/,
-        /\.pairingRevision\b/, /\.holders\b/, /queueMicrotask\(/)
-      const availabilityModel = fnWith(availabilityExports, /\.get\(/, /\?\.model\b/)
-      const availListeners = [...new Set(availabilityExports)].filter((v) => typeof v === 'function' && v.length === 1 && /\.add\(/.test(fnSource(v)) && /\.delete\(/.test(fnSource(v)))
-      const onAvailabilityChange = fnWith(availabilityExports, (v) => v.length === 1, /\.add\(/, /\.delete\(/)
-        || (availListeners.length ? (cb) => { const unsubs = availListeners.map((fn) => fn(cb)); return () => { for (const u of unsubs) if (typeof u === 'function') u() } } : null)
-      const nativeAvailability = programStatus && availabilityTarget && watchAvailability && onAvailabilityChange
-        ? { programStatus, availabilityTarget, watchAvailability, availabilityModel, onAvailabilityChange }
-        : null
-      const hostAgents = fnWith(providerExports, (v) => v.length === 2, /\bnew Set\b/, /\.map\(/, /\.agent\b/, (v, s) => !/managedRuntime/.test(s))
-      const hostStatuses = fnWith(statusExports, (v) => v.length === 0, /\.readStatuses\(\)/)
-      const agentLabel = fnWith(catalogExports, (v) => v.length === 1, /\.find\(/, /\?\.label\b/)
-      const resolved = {
-        store, launch, rpc, focus, terminalFocus, detectedInventory, detect, preferences, available,
-        nativeAvailability, hostAgents, hostStatuses, agentLabel,
-      }
+      const { resolved, hasPreloads } = await window.UIRuntime.orca.loadNewChat()
       const requiredKeys = Object.keys(resolved)
       diagnostics.missing = requiredKeys.filter((k) => !resolved[k])
       diagnostics.ready = diagnostics.missing.length === 0
-      if (urls.length > 0 && diagnostics.missing.length > 0) {
+      if (hasPreloads && diagnostics.missing.length > 0) {
         console.warn('[Chat UI Enhance] new-chat loadOrca missing:', diagnostics.missing.join(', '))
         notify({
           key: 'cue-missing-new-chat',
@@ -2757,9 +2874,9 @@
         : current
     const choices = (target, current = state()) => {
       const empty = { agents: [], initial: null, immediate: null, detected: null }
-      if (!target || !current || !orca.detectedInventory || !orca.preferences) return empty
+      if (!target || !current || !orca.detectedIds || !orca.preferences) return empty
       const context = workspaceState(current, target)
-      const detected = orca.detectedInventory(context, target.wid)?.ids ?? null
+      const detected = orca.detectedIds(context, target.wid) ?? null
       const found = Array.isArray(detected) ? detected : []
       const workspace = { kind: workspaceKindOf(target.wid), worktreeId: target.wid }
       const prefs = orca.preferences(context, target.wid)
@@ -2808,10 +2925,10 @@
           if (!availability.availabilityModel || readModel() !== initial) resolve()
         })
         release = availability.watchAvailability(endpoint)
-        timer = setTimeout(resolve, 1200)
+        timer = resources.timeout(resolve, 1200, resolve)
         await promise
       } finally {
-        clearTimeout(timer)
+        resources.clear(timer)
         signal.removeEventListener('abort', resolve)
         try { unsubscribe?.() } finally { release?.() }
       }
@@ -2924,7 +3041,7 @@
       const row = rows.find((item) => item.wid === target.wid &&
         (item.host === target.host || item.row === target.row))?.row ??
         (rows.filter((item) => item.wid === target.wid).length === 1 ? rows.find((item) => item.wid === target.wid).row : null)
-      if (!window.__cueHist?.expandWorktree?.(target.wid, row)) {
+      if (!features.history?.expandWorktree?.(target.wid, row)) {
         row?.querySelector('.compact-agent-summary-button[aria-expanded="false"]')?.click()
       }
       sync()
@@ -3014,12 +3131,12 @@
         try {
           await Promise.race([
             orca.detect(workspaceState(state(), target), target.wid),
-            new Promise((resolve) => { timer = setTimeout(resolve, 1500) }),
+            new Promise((resolve) => { timer = resources.timeout(resolve, 1500, resolve) }),
           ])
         } catch (cause) {
           console.warn('[cue:new-chat] agent detection', cause)
         } finally {
-          clearTimeout(timer)
+          resources.clear(timer)
         }
         if (signal.aborted) return null
         options = choices(target)
@@ -3061,18 +3178,18 @@
         </button>`
       const close = tab.querySelector('.cue-home-tab-close')
       const listeners = { signal: view.controller.signal }
-      for (const type of ['pointerdown', 'mousedown']) close.addEventListener(type, (event) => event.stopPropagation(), listeners)
-      close.addEventListener('click', (event) => {
+      for (const type of ['pointerdown', 'mousedown']) resources.listen(close, type, (event) => event.stopPropagation(), listeners)
+      resources.listen(close, 'click', (event) => {
         event.stopPropagation()
         if (event.button === 0) closeHome(true)
       }, listeners)
-      tab.addEventListener('auxclick', (event) => {
+      resources.listen(tab, 'auxclick', (event) => {
         if (event.button !== 1) return
         event.preventDefault()
         event.stopPropagation()
         closeHome(true)
       }, listeners)
-      tab.addEventListener('click', (event) => {
+      resources.listen(tab, 'click', (event) => {
         event.stopPropagation()
         view.input.focus({ preventScroll: true })
       }, listeners)
@@ -3097,7 +3214,9 @@
     }
     const attachHomeTab = (view) => {
       const group = view.root.closest(homeGroupSelector)
-      const strip = (group && [...group.querySelectorAll(tabStripSelector)].find(isUsablePane))
+      const globalStrip = [...document.querySelectorAll(globalTabStripSelector)].find(isUsablePane) ?? null
+      const strip = globalStrip
+        ?? (group && [...group.querySelectorAll(tabStripSelector)].find(isUsablePane))
         ?? (group && [...group.querySelectorAll(titlebarTabsSelector)].find(isUsableTitlebarSlot))
         ?? [...document.querySelectorAll(titlebarTabsSelector)].find(isUsableTitlebarSlot)
         ?? [...document.querySelectorAll(tabStripSelector)].find(isUsablePane)
@@ -3354,7 +3473,7 @@
         return item
       })
       const onChoice = (event) => choose(items.indexOf(event.target.closest('.cue-home-pop-item')))
-      element.addEventListener('click', onChoice)
+      resources.listen(element, 'click', onChoice)
       menu = { element, button, items, entries, kind, onChoice }
       button.setAttribute('aria-expanded', 'true')
       document.body.append(element)
@@ -3390,7 +3509,7 @@
       const pills = Object.fromEntries([...root.querySelectorAll('[data-cue-home-picker]')].map((button) =>
         [button.dataset.cueHomePicker, button]))
       const anchor = trigger?.closest('.cue-nc-row, [data-repo-header-id], ' + surfaceSelector)
-      const controller = new AbortController()
+      const controller = resources.controller()
       const view = home = {
         root, trigger, anchor, controller, input, send, pills, target, agents: options.agents,
         agent: options.initial, endpoint: options.endpoint, navigation: navigation(), opening: true, modelGeneration: 0, models: [],
@@ -3399,12 +3518,12 @@
       const savedDraft = readDraft()
       if (savedDraft) input.value = savedDraft
       const listeners = { signal: controller.signal }
-      input.addEventListener('input', () => {
+      resources.listen(input, 'input', () => {
         writeDraft(view.input.value)
         syncHome(view)
       }, listeners)
-      send.addEventListener('click', () => { void submitHome(view) }, listeners)
-      for (const button of Object.values(pills)) button.addEventListener('click', () => openMenu(view, button), listeners)
+      resources.listen(send, 'click', () => { void submitHome(view) }, listeners)
+      for (const button of Object.values(pills)) resources.listen(button, 'click', () => openMenu(view, button), listeners)
       anchor?.classList.add('cue-nc-open')
       trigger?.setAttribute('aria-expanded', 'true')
       try {
@@ -3470,7 +3589,7 @@
         const target = livePair ? worktree({ ...livePair, row: livePair.wtRow }, current)
           : row ? worktree(rowInfo(row, current), current) : destination(worktreeRows(document, current), current)
         if (!target) return
-        if (!orca?.launch || !orca.focus || !orca.detectedInventory || !orca.preferences) {
+        if (!orca?.launch || !orca.focus || !orca.detectedIds || !orca.preferences) {
           error()
           return
         }
@@ -3504,7 +3623,7 @@
     const buttonEvents = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick', 'click', 'contextmenu']
     const bindButton = (button, add) => {
       for (const type of buttonEvents) {
-        if (add) button.addEventListener(type, onButton)
+        if (add) resources.listen(button, type, onButton)
         else button.removeEventListener(type, onButton)
       }
     }
@@ -3555,6 +3674,9 @@
       const replacement = shell?.querySelector('.cue-vs-box')
       const search = replacement && replacement.nextElementSibling !== native ? replacement : native || replacement
       if (search) {
+        for (const extra of shell.querySelectorAll('.cue-nc-row')) {
+          if (extra !== topRow) extra.remove()
+        }
         topRow ??= createTop()
         // Vault Search keeps its hidden native button adjacent to the replacement input.
         if (search.nextElementSibling !== topRow) search.after(topRow)
@@ -3641,7 +3763,7 @@
         queued = false
         if (document?.body) sync()
       }
-      if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(run)
+      if (typeof requestAnimationFrame === 'function') frame = resources.frame(run)
       else queueMicrotask(run)
     }
     const sidebarSnapshot = (current) => [
@@ -3714,18 +3836,23 @@
       else if (event.key === 'End') items.at(-1).focus()
       else items[(index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length].focus()
     }
+    const cleanupOrphans = () => {
+      document.querySelectorAll('.cue-nc-row, .cue-wt-newchat, .cue-home, .cue-home-tab, .cue-home-pop').forEach((el) => el.remove())
+    }
     const teardown = () => {
-      cancelActivation()
-      closeHome(true)
-      pendingFocus?.cancel()
+      try {
+        cancelActivation()
+        closeHome(true)
+      } catch {}
+      try { pendingFocus?.cancel() } catch {}
       pendingFocus = null
-      lifetime?.abort()
+      try { lifetime?.abort() } catch {}
       lifetime = null
-      if (frame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
+      if (frame !== null && typeof cancelAnimationFrame === 'function') resources.cancelFrame(frame)
       frame = null
-      observer?.disconnect()
+      try { observer?.disconnect() } catch {}
       observer = null
-      unsubscribeStore?.()
+      try { unsubscribeStore?.() } catch {}
       unsubscribeStore = null
       if (topRow) {
         for (const button of topRow.querySelectorAll('button')) bindButton(button, false)
@@ -3733,9 +3860,11 @@
         topRow = null
       }
       for (const [slot, button] of pens) removePen(slot, button)
+      cleanupOrphans()
       flatPairs = syncFlatRepoClasses(document, null, () => false)
       queued = false
     }
+    cleanupOrphans()
     const applyPref = () => {
       if (stopped || !document?.body) return
       const nextMode = quickLaunch()
@@ -3751,13 +3880,13 @@
         return
       }
       quickMode = nextMode
-      lifetime = new AbortController()
+      lifetime = resources.controller()
       const { signal } = lifetime
-      document.addEventListener('pointerdown', outside, { capture: true, signal })
-      document.addEventListener('click', outside, { capture: true, signal })
-      document.addEventListener('contextmenu', contextmenu, { capture: true, signal })
-      window.addEventListener('blur', blur, { signal })
-      window.addEventListener('keydown', keydown, { capture: true, signal })
+      resources.listen(document, 'pointerdown', outside, { capture: true, signal })
+      resources.listen(document, 'click', outside, { capture: true, signal })
+      resources.listen(document, 'contextmenu', contextmenu, { capture: true, signal })
+      resources.listen(window, 'blur', blur, { signal })
+      resources.listen(window, 'keydown', keydown, { capture: true, signal })
       observer = watchMountedTargets(() => {
         const group = home ? (home.root.isConnected ? home.root.closest(homeGroupSelector) ?? home.root.parentElement : homePane()) : false
         const rawStrip = (home || quickMode) ? (group?.querySelector?.(tabStripSelector) ?? document.querySelector(tabStripSelector)) : false
@@ -3784,19 +3913,623 @@
       sync()
     }
     const unsubscribePref = onPrefChange(applyPref)
-    window.__cueNewChat = { rev: NEW_CHAT_REV, diagnostics, stop: () => {
+    features.newChat = { diagnostics, stop: () => {
       stopped = true
       unsubscribePref()
       teardown()
     } }
-    const prefsReady = window.__cuePrefs?.ready
+    const prefsReady = features.prefs?.ready
     if (prefsReady) void Promise.resolve(prefsReady).then(applyPref, applyPref)
     else applyPref()
-  }) }
+  })
+}
+function mountGlobalTabs({
+  features,
+  resources,
+  whenReady,
+  pref,
+  onPrefChange,
+  fiberPropsOf,
+  watchMountedTargets,
+  t,
+}) {
+  // 10. プロジェクトを跨いで「開いている会話」をタブバーへ一覧表示するモード
+  whenReady(() => {
+    const TITLEBAR_TABS_SEL = '.titlebar #titlebar-tabs'
+    const TAB_GROUP_STRIP_SEL = '[data-tab-group-strip-id]'
+    const ORDER_KEY = 'cue:global-tab-order'
+    const ICON_KEY = 'cue:agent-icons'
+    const TAB_PREFIX = 'structured-agent-session-'
+    const FALLBACK_ICONS = {
+      claude: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="#D97757" d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></svg>',
+      codex: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></svg>',
+      opencode: '<svg viewBox="0 0 512 512" width="14" height="14" fill="none" aria-hidden="true"><path d="M320 224V352H192V224H320Z" fill="currentColor" fill-opacity="0.28"/><path fill-rule="evenodd" clip-rule="evenodd" d="M384 416H128V96H384V416ZM320 160H192V352H320V160Z" fill="currentColor"/></svg>',
+      pi: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14M9 7v11M15 7v8a3 3 0 0 0 3 3"/></svg>',
+      terminal: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+      editor: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>',
+      browser: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+      chat: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    }
+    const CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
+    const PLUS_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'
+
+    const readJson = (key, fallback) => {
+      try { const v = localStorage.getItem(key); return v == null ? fallback : JSON.parse(v) } catch { return fallback }
+    }
+    const writeJson = (key, value) => {
+      try { localStorage.setItem(key, JSON.stringify(value)) } catch {}
+    }
+
+    let tabOrder = Array.isArray(readJson(ORDER_KEY, [])) ? readJson(ORDER_KEY, []) : []
+    const saveOrder = (next) => {
+      if (next.length === tabOrder.length && next.every((id, i) => id === tabOrder[i])) return
+      tabOrder = next
+      writeJson(ORDER_KEY, tabOrder)
+    }
+
+    let cachedIconsRaw = null
+    let cachedIcons = {}
+    const readCachedIcons = () => {
+      try {
+        const raw = localStorage.getItem(ICON_KEY)
+        if (raw !== cachedIconsRaw) {
+          cachedIconsRaw = raw
+          cachedIcons = raw ? (JSON.parse(raw) || {}) : {}
+        }
+      } catch {}
+      return cachedIcons
+    }
+    const resolveIconMarkup = (tab, domIcons) => {
+      if (tab.contentType !== 'agent-session') {
+        return FALLBACK_ICONS[tab.contentType] || FALLBACK_ICONS.chat
+      }
+      if (domIcons?.has(tab.id)) return domIcons.get(tab.id)
+      const rawAgent = tab.agentSessionAgent || tab.agent || ''
+      const keys = rawAgent === 'opencode2' ? ['opencode2', 'opencode'] : rawAgent ? [rawAgent] : []
+      const cached = readCachedIcons()
+      for (const k of keys) {
+        if (typeof cached[k] === 'string' && cached[k]) return cached[k]
+      }
+      for (const k of keys) {
+        const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(k) : k.replace(/["\\]/g, '\\$&')
+        const live = [...document.querySelectorAll(`[data-agent-icon="${escaped}"]`)]
+          .find((el) => !el.closest('.cue-gt-bar') && el.querySelector('svg, img'))
+        if (live?.innerHTML) return live.innerHTML
+      }
+      for (const k of keys) {
+        if (FALLBACK_ICONS[k]) return FALLBACK_ICONS[k]
+      }
+      return FALLBACK_ICONS.chat
+    }
+
+    const getStore = () => features.history?.orca?.store || window.UIRuntime?.orca?.getStore?.() || null
+    const readState = () => {
+      try { return getStore()?.getState?.() } catch { return undefined }
+    }
+
+    let naming = { getSavedName: null, getStatusFeed: null }
+    let namingPromise = null
+    let unsubNaming = null
+    const ensureNaming = () => {
+      if (naming.getSavedName) return
+      const loader = window.UIRuntime?.orca?.loadTabNaming
+      if (typeof loader !== 'function' || namingPromise) return
+      namingPromise = Promise.resolve(loader()).then((res) => {
+        if (stopped || !res) return
+        naming = res
+        if (typeof res.getStatusFeed === 'function') {
+          try {
+            const feed = res.getStatusFeed({ kind: 'local' })
+            if (typeof feed?.subscribe === 'function') {
+              unsubNaming?.()
+              unsubNaming = feed.subscribe(() => { if (enabled && !stopped) scheduleRender() })
+            }
+          } catch {}
+        }
+        if (enabled && !stopped) scheduleRender()
+      }).catch(() => {}).finally(() => { namingPromise = null })
+    }
+
+    // 左サイドバーと純正タブバー DOM から、開いているタブの実際の表示タイトル・アイコンを収集（再起動前フォールバック兼補完）
+    const titleCacheByTabId = new Map()
+    const collectDomTabMeta = () => {
+      const titles = new Map()
+      const domIcons = new Map()
+      if (typeof fiberPropsOf === 'function') {
+        for (const row of document.querySelectorAll('[data-sidebar-projects-list] [data-workspace-agent-row]')) {
+          if (row.closest('.cue-closed-row')) continue
+          const pk = fiberPropsOf(row, (p) => typeof p?.paneKey === 'string', 40)?.paneKey
+          if (!pk) continue
+          const tabId = pk.includes(':') ? pk.slice(0, pk.lastIndexOf(':')) : pk
+          const text = (row.querySelector('.truncate > span:first-child') || row.querySelector('.truncate'))?.textContent?.trim()
+          if (text) {
+            titles.set(tabId, text)
+            titleCacheByTabId.set(tabId, text)
+          }
+          const iconEl = row.querySelector('[data-agent-icon]')
+          if (iconEl?.querySelector('svg, img')) domIcons.set(tabId, iconEl.innerHTML)
+        }
+      }
+      for (const el of document.querySelectorAll('.terminal-tab-strip [data-tab-id]')) {
+        const tabId = el.getAttribute('data-tab-id')
+        if (!tabId) continue
+        const text = (el.querySelector('.truncate') || el).textContent?.trim()
+        if (text && !titles.has(tabId)) {
+          titles.set(tabId, text)
+          titleCacheByTabId.set(tabId, text)
+        }
+        const iconEl = el.querySelector('[data-agent-icon]')
+        if (iconEl?.querySelector('svg, img') && !domIcons.has(tabId)) domIcons.set(tabId, iconEl.innerHTML)
+      }
+      return { titles, domIcons }
+    }
+
+    const findWorktreeInfo = (state, wid) => {
+      if (!state || !wid) return { tree: null, repo: null, host: undefined }
+      let tree = state.getKnownWorktreeById?.(wid) || null
+      if (!tree) {
+        for (const list of Object.values(state.worktreesByRepo || {})) {
+          if (!Array.isArray(list)) continue
+          const hit = list.find((item) => item?.id === wid)
+          if (hit) { tree = hit; break }
+        }
+      }
+      const repoId = tree?.repoId || (wid.includes('::') ? wid.split('::')[0] : null)
+      const repo = repoId && Array.isArray(state.repos) ? state.repos.find((r) => r.id === repoId) : null
+      const host = tree?.hostId || tree?.executionHostId || undefined
+      return { tree, repo, host }
+    }
+
+    const isTabActive = (state, tab) => {
+      if (!state || state.activeWorktreeId !== tab.worktreeId) return false
+      if (state.activeTabId === tab.id) return true
+      if (tab.contentType === 'terminal' && state.activeTabId === tab.entityId) return true
+      if (tab.contentType === 'editor' && state.activeFileId === tab.entityId) return true
+      const groupId = state.activeGroupIdByWorktree?.[tab.worktreeId]
+      const groups = state.groupsByWorktree?.[tab.worktreeId]
+      const activeGroup = Array.isArray(groups) ? groups.find((g) => g.id === groupId) : null
+      if (activeGroup && activeGroup.activeTabId === tab.id) return true
+      return false
+    }
+
+    const tabStatusOf = (state, tab) => {
+      if (!state || tab.contentType !== 'agent-session' || !tab.entityId) return ''
+      const map = state.agentStatusByPaneKey
+      if (!map || typeof map.get !== 'function') return ''
+      const entry = map.get(tab.id) || map.get(`${tab.id}:0`) || map.get(TAB_PREFIX + tab.entityId)
+      if (!entry) return ''
+      const st = entry.state || entry.payload?.state || ''
+      if (st === 'running' || st === 'working' || st === 'streaming' || st === 'thinking' || st === 'tool_use') return 'working'
+      if (st === 'failed' || st === 'error') return 'failed'
+      if (st === 'interrupted') return 'interrupted'
+      if (entry.unread || entry.payload?.unread) return 'unread'
+      return ''
+    }
+
+    const tabTitleOf = (state, tab, wid, domTitles) => {
+      const custom = (tab.customLabel || '').trim()
+      if (custom) return custom
+      if (tab.contentType === 'agent-session') {
+        if (typeof naming.getSavedName === 'function') {
+          try {
+            const saved = naming.getSavedName(tab, state)?.trim()
+            if (saved) {
+              titleCacheByTabId.set(tab.id, saved)
+              return saved
+            }
+          } catch {}
+        }
+        const fromDom = domTitles?.get(tab.id) || titleCacheByTabId.get(tab.id)
+        if (fromDom) return fromDom
+        if (tab.entityId) {
+          const fromHistory = features.history?.getSessionTitle?.(wid, tab.entityId)
+          if (fromHistory) return fromHistory
+        }
+      }
+      const direct = (tab.title || tab.label || '').trim()
+      if (direct) return direct
+      if (tab.contentType === 'editor') {
+        const file = Array.isArray(state?.openFiles) ? state.openFiles.find((f) => f.id === tab.entityId) : null
+        if (file?.name || file?.path) return file.name || file.path.split(/[\\/]/).filter(Boolean).at(-1) || t('ファイル', 'File')
+      }
+      if (tab.contentType === 'terminal') return t('ターミナル', 'Terminal')
+      if (tab.contentType === 'browser') return t('ブラウザ', 'Browser')
+      return t('チャット', 'Chat')
+    }
+
+    const isProjectWorktree = (state, wid) => {
+      if (!wid || wid === 'global-floating-terminal' || wid.startsWith('bot:') || wid.startsWith('group:')) return false
+      const byRepo = state?.worktreesByRepo
+      if (byRepo && Object.keys(byRepo).length > 0) {
+        for (const list of Object.values(byRepo)) {
+          if (Array.isArray(list) && list.some((tree) => tree?.id === wid)) return true
+        }
+        // フォルダワークスペースは左サイドバーのプロジェクト一覧に属するものだけ含め、Bot 専用 folder:* を除外する
+        if (wid.startsWith('folder:')) {
+          const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(wid) : wid.replace(/["\\]/g, '\\$&')
+          return Boolean(document.querySelector(`[data-sidebar-projects-list] [data-worktree-id="${escaped}"]`))
+        }
+        return false
+      }
+      return true
+    }
+
+    const collectTabs = (state) => {
+      const groups = state?.unifiedTabsByWorktree
+      if (!groups || typeof groups !== 'object') return []
+      const raw = []
+      const seen = new Set()
+      for (const [wid, list] of Object.entries(groups)) {
+        if (!wid || wid === 'global-floating-terminal' || !Array.isArray(list)) continue
+        const inProjects = isProjectWorktree(state, wid)
+        const groupMeta = Array.isArray(state.groupsByWorktree?.[wid]) ? state.groupsByWorktree[wid] : []
+        const orderIndex = new Map()
+        let idx = 0
+        for (const g of groupMeta) {
+          for (const tid of g?.tabOrder || []) orderIndex.set(tid, idx++)
+        }
+        const sortedList = [...list].sort((a, b) => (orderIndex.get(a?.id) ?? 9999) - (orderIndex.get(b?.id) ?? 9999))
+        for (const tab of sortedList) {
+          if (!tab || !tab.id || seen.has(tab.id)) continue
+          const tabWid = tab.worktreeId || wid
+          const active = isTabActive(state, { ...tab, worktreeId: tabWid })
+          if ((!inProjects || tab.contentType !== 'agent-session') && !active) continue
+          seen.add(tab.id)
+          raw.push({ ...tab, worktreeId: tabWid, active })
+        }
+      }
+      const orderPos = new Map(tabOrder.map((id, i) => [id, i]))
+      raw.sort((a, b) => {
+        const pa = orderPos.has(a.id) ? orderPos.get(a.id) : 1e9
+        const pb = orderPos.has(b.id) ? orderPos.get(b.id) : 1e9
+        return pa - pb
+      })
+      const liveIds = raw.map((item) => item.id)
+      const liveSet = new Set(liveIds)
+      for (const id of titleCacheByTabId.keys()) if (!liveSet.has(id)) titleCacheByTabId.delete(id)
+      saveOrder(liveIds)
+      return raw
+    }
+
+    const activateGlobalTab = (tab) => {
+      const store = getStore()
+      const state = store?.getState?.()
+      if (!state || !tab) return
+      const wid = tab.worktreeId
+      const { repo, host } = findWorktreeInfo(state, wid)
+      if (state.activeView && state.activeView !== 'terminal') {
+        try { state.setActiveView?.('terminal') } catch {}
+      }
+      if (wid && (state.activeWorktreeId !== wid || (host && (state.activeWorkspaceExecutionHostId || 'local') !== host))) {
+        if (repo?.id && state.activeRepoId !== repo.id) {
+          try { state.setActiveRepo?.(repo.id) } catch {}
+        }
+        try { state.setActiveWorktree?.(wid, host, { skipActivationSpawn: true }) } catch {}
+      }
+      const next = store.getState?.() || state
+      if (tab.groupId) {
+        try { next.focusGroup?.(wid, tab.groupId) } catch {}
+      }
+      try { next.activateTab?.(tab.id, { worktreeId: wid }) } catch {}
+      if (tab.contentType === 'agent-session') {
+        try { next.setActiveTabType?.('agent-session', wid) } catch {}
+      } else if (tab.contentType === 'terminal') {
+        try { next.setActiveTab?.(tab.entityId) } catch {}
+        try { next.setActiveTabType?.('terminal', wid) } catch {}
+      } else if (tab.contentType === 'editor') {
+        try { next.setActiveFile?.(tab.entityId) } catch {}
+        try { next.setActiveTabType?.('editor', wid) } catch {}
+      } else if (tab.contentType === 'simulator') {
+        try { next.setActiveTab?.(tab.id) } catch {}
+        try { next.setActiveTabType?.('simulator', wid) } catch {}
+      }
+    }
+
+    const closeGlobalTab = (tab) => {
+      const state = readState()
+      if (!state || !tab) return
+      try {
+        if (typeof state.closeUnifiedTab === 'function') state.closeUnifiedTab(tab.id)
+        else if (typeof state.closeTab === 'function') state.closeTab(tab.id)
+      } catch {}
+    }
+
+    let stopped = false
+    let enabled = false
+    let bar = null
+    let strip = null
+    let addBtn = null
+    let observer = null
+    let observedStore = null
+    let unsubStore = null
+    let frame = null
+    let lastActiveId = null
+    const tabEls = new Map() // tabId -> { el, data, iconKey }
+
+    const cleanupOrphans = (keepBar = null) => {
+      for (const el of document?.querySelectorAll?.('.cue-gt-bar') || []) {
+        if (el !== keepBar) el.remove()
+      }
+    }
+
+    const isVisibleEl = (el) => {
+      if (!el || !el.isConnected) return false
+      for (let cur = el; cur && cur !== document.body; cur = cur.parentElement) {
+        if (cur.hidden || cur.hasAttribute?.('inert') || cur.getAttribute?.('aria-hidden') === 'true') return false
+        if (cur.classList?.contains('invisible') || cur.style?.display === 'none' || cur.style?.visibility === 'hidden') return false
+      }
+      return true
+    }
+    const findHostSlot = () => {
+      const strips = [...document.querySelectorAll(TAB_GROUP_STRIP_SEL)]
+        .filter((el) => !el.closest('[data-floating-terminal-panel]') && isVisibleEl(el))
+      if (strips.length) {
+        const host = strips.find((el) => el.hasAttribute('data-shell-top-strip')) || strips[0]
+        return { host, kind: 'strip' }
+      }
+      const titlebar = document.querySelector(TITLEBAR_TABS_SEL)
+      if (titlebar && isVisibleEl(titlebar)) return { host: titlebar, kind: 'titlebar' }
+      return null
+    }
+
+    const ensureBar = ({ host, kind }) => {
+      if (!bar) {
+        bar = document.createElement('div')
+        bar.className = 'cue-gt-bar'
+        bar.setAttribute('data-cue-global-tabs', '')
+        strip = document.createElement('div')
+        strip.className = 'cue-gt-strip'
+        strip.setAttribute('role', 'tablist')
+        strip.setAttribute('aria-label', t('開いている会話', 'Open chats'))
+        resources.listen(strip, 'wheel', (e) => {
+          if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+          if (strip.scrollWidth <= strip.clientWidth) return
+          e.preventDefault()
+          strip.scrollLeft += e.deltaY
+        }, { passive: false })
+        addBtn = document.createElement('button')
+        addBtn.type = 'button'
+        addBtn.className = 'cue-gt-add'
+        const addLabel = t('新しいチャット', 'New chat')
+        addBtn.setAttribute('aria-label', addLabel)
+        addBtn.title = addLabel
+        addBtn.innerHTML = PLUS_SVG
+        resources.listen(addBtn, 'click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          const trigger = document.querySelector('.cue-nc-main')
+          if (trigger) trigger.click()
+        })
+        bar.append(strip, addBtn)
+      }
+      cleanupOrphans(bar)
+      bar.dataset.hostKind = kind
+      if (kind === 'strip') {
+        const nativeStripChild = [...host.children].find((c) => c !== bar && c.querySelector?.('.terminal-tab-strip'))
+        if (nativeStripChild) {
+          if (bar.nextElementSibling !== nativeStripChild) nativeStripChild.before(bar)
+        } else if (bar.parentElement !== host) {
+          host.prepend(bar)
+        }
+      } else if (bar.parentElement !== host) {
+        host.prepend(bar)
+      }
+      return bar
+    }
+
+    const createTabEl = () => {
+      const el = document.createElement('div')
+      el.className = 'cue-gt-tab'
+      el.setAttribute('role', 'tab')
+      el.tabIndex = 0
+      el.innerHTML = '<span class="cue-gt-dot" aria-hidden="true" hidden></span>'
+        + '<span class="cue-gt-icon" aria-hidden="true"></span>'
+        + '<span class="cue-gt-title"></span>'
+        + `<button type="button" class="cue-gt-close" aria-label="${t('タブを閉じる', 'Close tab')}">${CLOSE_SVG}</button>`
+      const closeBtn = el.querySelector('.cue-gt-close')
+      for (const ev of ['pointerdown', 'mousedown']) {
+        resources.listen(closeBtn, ev, (e) => e.stopPropagation())
+      }
+      resources.listen(closeBtn, 'click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        const rec = tabEls.get(el.dataset.tabId)
+        if (rec) closeGlobalTab(rec.data)
+      })
+      resources.listen(el, 'click', (e) => {
+        if (e.target.closest('.cue-gt-close')) return
+        e.stopPropagation()
+        const rec = tabEls.get(el.dataset.tabId)
+        if (rec) activateGlobalTab(rec.data)
+      })
+      resources.listen(el, 'auxclick', (e) => {
+        if (e.button !== 1) return
+        e.preventDefault()
+        e.stopPropagation()
+        const rec = tabEls.get(el.dataset.tabId)
+        if (rec) closeGlobalTab(rec.data)
+      })
+      resources.listen(el, 'keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return
+        if (e.target.closest('.cue-gt-close')) return
+        e.preventDefault()
+        const rec = tabEls.get(el.dataset.tabId)
+        if (rec) activateGlobalTab(rec.data)
+      })
+      return el
+    }
+
+    const render = () => {
+      if (!enabled || stopped) return
+      const slot = findHostSlot()
+      if (!slot) {
+        if (bar?.isConnected) bar.remove()
+        return
+      }
+      ensureBar(slot)
+      const state = readState()
+      const { titles: domTitles, domIcons } = collectDomTabMeta()
+      const items = collectTabs(state)
+      const keep = new Set(items.map((item) => item.id))
+      for (const [id, rec] of tabEls) {
+        if (!keep.has(id)) {
+          rec.el.remove()
+          tabEls.delete(id)
+        }
+      }
+      const homeTab = strip.querySelector('.cue-home-tab')
+      let activeEl = null
+      let activeId = null
+      for (const item of items) {
+        let rec = tabEls.get(item.id)
+        if (!rec) {
+          const el = createTabEl()
+          el.dataset.tabId = item.id
+          rec = { el, data: item, iconKey: '' }
+          tabEls.set(item.id, rec)
+        } else {
+          rec.data = item
+        }
+        const { el } = rec
+        const title = tabTitleOf(state, item, item.worktreeId, domTitles)
+        const status = tabStatusOf(state, item)
+        const iconMarkup = resolveIconMarkup(item, domIcons)
+        if (rec.iconKey !== iconMarkup) {
+          rec.iconKey = iconMarkup
+          el.querySelector('.cue-gt-icon').innerHTML = iconMarkup
+        }
+        const dotEl = el.querySelector('.cue-gt-dot')
+        if (status) {
+          dotEl.hidden = false
+          dotEl.dataset.status = status
+        } else {
+          dotEl.hidden = true
+          delete dotEl.dataset.status
+        }
+        const titleEl = el.querySelector('.cue-gt-title')
+        if (titleEl.textContent !== title) titleEl.textContent = title
+        if (el.title !== title) el.title = title
+        const activeStr = String(item.active)
+        if (el.getAttribute('aria-selected') !== activeStr) el.setAttribute('aria-selected', activeStr)
+        if (el.dataset.active !== activeStr) el.dataset.active = activeStr
+        if (item.active) {
+          activeEl = el
+          activeId = item.id
+        }
+        if (homeTab && homeTab.parentElement === strip) strip.insertBefore(el, homeTab)
+        else strip.append(el)
+      }
+      if (activeId && activeId !== lastActiveId && activeEl) {
+        lastActiveId = activeId
+        activeEl.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+      } else if (!activeId) {
+        lastActiveId = null
+      }
+      addBtn.hidden = !document.querySelector('.cue-nc-main')
+    }
+
+    const scheduleRender = () => {
+      if (frame !== null || !enabled || stopped) return
+      frame = resources.frame(() => {
+        frame = null
+        render()
+      })
+    }
+
+    const bindStore = () => {
+      const store = getStore()
+      if (!store || store === observedStore) return
+      unsubStore?.()
+      observedStore = store
+      let prev = store.getState?.()
+      unsubStore = store.subscribe?.((next) => {
+        if (!enabled || stopped || !next) return
+        const changed = next.unifiedTabsByWorktree !== prev?.unifiedTabsByWorktree
+          || next.activeTabId !== prev?.activeTabId
+          || next.activeWorktreeId !== prev?.activeWorktreeId
+          || next.activeGroupIdByWorktree !== prev?.activeGroupIdByWorktree
+          || next.groupsByWorktree !== prev?.groupsByWorktree
+          || next.activeFileId !== prev?.activeFileId
+          || next.activeView !== prev?.activeView
+          || next.agentStatusByPaneKey !== prev?.agentStatusByPaneKey
+          || next.agentStatusEpoch !== prev?.agentStatusEpoch
+          || next.repos !== prev?.repos
+          || next.worktreesByRepo !== prev?.worktreesByRepo
+        prev = next
+        if (changed) scheduleRender()
+      })
+      scheduleRender()
+    }
+
+    const teardown = () => {
+      if (frame !== null) resources.cancelFrame(frame)
+      frame = null
+      observer?.disconnect()
+      observer = null
+      unsubStore?.()
+      unsubStore = observedStore = null
+      unsubNaming?.()
+      unsubNaming = null
+      tabEls.clear()
+      bar?.remove()
+      bar = strip = addBtn = null
+      lastActiveId = null
+      cleanupOrphans(null)
+    }
+
+    const applyPref = () => {
+      const next = pref('enableGlobalTabs')
+      if (stopped || enabled === next) return
+      enabled = next
+      if (!enabled) { teardown(); return }
+      ensureNaming()
+      observer = watchMountedTargets(
+        () => {
+          const slot = findHostSlot()
+          return [slot?.host || null, document.querySelector('[data-sidebar-projects-list]')]
+        },
+        `${TAB_GROUP_STRIP_SEL}, ${TITLEBAR_TABS_SEL}, [data-sidebar-projects-list]`,
+        { childList: true, subtree: true, characterData: true },
+        (records) => {
+          if (records.some((r) => !bar?.contains(r.target))) scheduleRender()
+        },
+        scheduleRender,
+      )
+      bindStore()
+      void features.history?.ready?.then(() => {
+        if (enabled && !stopped) { bindStore(); ensureNaming(); render() }
+      })
+      render()
+    }
+
+    cleanupOrphans(null)
+    const unsubscribe = onPrefChange(applyPref)
+    features.globalTabs = {
+      render,
+      stop: () => {
+        stopped = true
+        unsubscribe()
+        teardown()
+      },
+    }
+    const prefsReady = features.prefs?.ready
+    if (prefsReady) void Promise.resolve(prefsReady).then(applyPref, applyPref)
+    else applyPref()
+  })
+}
+function mountUsage({
+  features,
+  resources,
+  whenReady,
+  pref,
+  onPrefChange,
+  affectsSelector,
+  watchMountedTargets,
+  uiLang,
+  t,
+}) {
   // Runtime reads native usage windows.
-  const USAGE_REV = 21
-  if (window.__cueUsage?.rev !== USAGE_REV) { whenReady(() => {
-    window.__cueUsage?.stop?.()
+  whenReady(() => {
     document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
     const usageRow = w => window.UIRuntime.ui.usageChip({
       label: w.k, percent: w.v, usedPercent: w.used, countdown: w.t,
@@ -3852,7 +4585,7 @@
     let rafId = null
     const schedule = () => {
       if (rafId !== null || stopped) return
-      rafId = requestAnimationFrame(() => { rafId = null; apply() })
+      rafId = resources.frame(() => { rafId = null; apply() })
     }
     const statusSelector = '[data-orca-status-bar], [data-usage-trigger]'
     const statusTargets = () => {
@@ -3865,13 +4598,13 @@
       { childList: true, subtree: true, characterData: true },
       (records) => { if (affectsSelector(records, '[data-usage-trigger], .cue-usage')) schedule() }, schedule)
     apply()
-    const timer = setInterval(schedule, 30000)
+    const timer = resources.interval(schedule, 30000)
     const unsubUsagePref = onPrefChange(apply)
-    window.__cueUsage = { rev: USAGE_REV, usageRow, stop: () => {
+    features.usage = { usageRow, stop: () => {
       stopped = true
-      if (rafId !== null) cancelAnimationFrame(rafId)
+      if (rafId !== null) resources.cancelFrame(rafId)
       rafId = null
-      clearInterval(timer)
+      resources.clear(timer)
       syncNative(false)
       document.documentElement.classList.remove('cue-meter-format')
       unsubUsagePref()
@@ -3879,12 +4612,18 @@
       document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
       document.querySelectorAll('.cue-usage-src').forEach((el) => el.classList.remove('cue-usage-src'))
     } }
-  }) }
+  })
+}
+function mountBoot({
+  features,
+  resources,
+  VERSION,
+  t,
+}) {
   // 7. 起動直後に使用量を 1 回取り直す
   //    Orca は起動時に Claude の使用量だけをすぐ取り、残り（Codex など）は 1 秒後に「ウィンドウにフォーカスがあれば」取る作り。
   //    起動直後はまだフォーカスがないことが多く空振りし、次は 15 分後の定期更新まで Codex が出ない。
   //    そこで、起動後にウィンドウへフォーカスが入ったら、Orca の取り直し（↻ と同じもの）を 1 回だけ呼ぶ
-  const BOOT_REV = 6
   let startupTimer = null
   let startupFocusHandler = null
   let bootStopped = false
@@ -3902,28 +4641,25 @@
         try {
           if (typeof window.api?.rateLimits?.refresh === 'function') { await window.api.rateLimits.refresh(); return }
         } catch {}
-        if (!bootStopped && remaining > 0) startupTimer = setTimeout(() => { void refresh(remaining - 1) }, 1000)
+        if (!bootStopped && remaining > 0) startupTimer = resources.timeout(() => { void refresh(remaining - 1) }, 1000)
       }
-      startupTimer = setTimeout(() => { void refresh(3) }, 1500)
+      startupTimer = resources.timeout(() => { void refresh(3) }, 1500)
     }
     if (document.hasFocus()) run()
     else {
       startupFocusHandler = run
-      window.addEventListener('focus', startupFocusHandler)
+      resources.listen(window, 'focus', startupFocusHandler)
     }
   }
 
-  const toast = window.__cue?.toast || (({ actions = [], autoCloseMs = 0, ...opts }) => window.UIRuntime.ui.toast({
+  const toast = features.toast || (({ actions = [], autoCloseMs = 0, ...opts }) => window.UIRuntime.ui.toast({
     ...opts, autoCloseMs, classPrefix: 'cue', closeLabel: t('閉じる', 'Close'),
     exitVariable: '--cue-dur-quick', dedupe: true,
     actions: actions.map(({ run, ...action }) => ({ ...action, onClick: run })),
   }))
 
-  window.__cue = {
+  Object.assign(features, {
     version: VERSION,
-    latest: VERSION,
-    latestBootRev: BOOT_REV,
-    bootRev: BOOT_REV,
     toast,
     stopUpdateCheck: () => {
       bootStopped = true
@@ -3932,20 +4668,19 @@
         startupFocusHandler = null
       }
       if (startupTimer !== null) {
-        clearTimeout(startupTimer)
+        resources.clear(startupTimer)
         startupTimer = null
       }
       document.querySelector('.cue-toasts:empty')?.remove()
     },
-  }
-  }
-  const __cueStop = () => {
-    for (const name of ['__cuePrefs', '__cueEdit', '__cueHist', '__cueVaultSearch', '__cueUsage', '__cueNewChat']) {
-      try { window[name]?.stop?.() } catch {}
-      delete window[name]
-    }
-    try { window.__cue?.stopUpdateCheck?.() } catch {}
-    delete window.__cue
+  })
+}
+  const context = { features: instance, resources, moduleContext, VERSION, whenReady, recordError }
+  try {
+    Object.assign(context, mountPrefs(context))
+    Object.assign(context, createCommon(context))
+    for (const mount of [mountEdit, mountHistory, mountSearch, mountNewChat, mountGlobalTabs, mountUsage, mountBoot]) mount(context)
+  } catch (error) { recordError('mount', error); instance.dispose(); throw error }
   }
   if (window.UIModuleLoader?.register) {
     window.UIModuleLoader.register({ id: 'chat-ui-enhance', mount: __cueRun, unmount: __cueStop })

@@ -3,26 +3,13 @@
 //   1. 同梱 assets（chat-ui-enhance.js / .css）と module.json を ui-module-loader/modules/<pluginKey>/ へ配置（ダウングレード保護付き）
 //   2. 重要フックの互換性を検証し、非互換を検知した場合は自動で unpublish（自動復元オン時）
 //   3. No Worktree Mode が有効、または対象プロジェクトが制限対象なら新規ワークツリーの作成を拒否する
+import { readManifest, registeredKey, publishAssets } from './ui-module-publisher.mjs'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// Orca installs workers under plugins/<registered key>/<content hash>/.
-// Git installs can use the repository owner instead of the manifest publisher.
-function readManifest(root) {
-  return JSON.parse(fs.readFileSync(path.join(root, 'orca-plugin.json'), 'utf8'))
-}
-function registeredKey(root, manifest = readManifest(root)) {
-  const { id, publisher } = manifest
-  const parent = path.dirname(root)
-  const key = path.basename(parent)
-  if (path.basename(path.dirname(parent)) === 'plugins' &&
-      /^[a-f0-9]{64}$/i.test(path.basename(root)) &&
-      key.endsWith('.' + id) && key.length > id.length + 1) return key
-  return publisher + '.' + id
-}
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const MANIFEST = readManifest(ROOT_DIR)
 const MODULE_VERSION = String(MANIFEST.version || '0.0.0')
@@ -38,59 +25,17 @@ export function orcaDir() {
 export const indexPath = (dir) => path.join(dir, 'resources', 'app.asar.unpacked', 'out', 'renderer', 'index.html')
 export const moduleDir = (dir) => path.join(dir, 'ui-module-loader', 'modules', PLUGIN_KEY)
 
-function writeAtomic(to, data, tmpSuffix = '.tmp') {
-  fs.mkdirSync(path.dirname(to), { recursive: true })
-  const tmp = to + tmpSuffix
-  fs.writeFileSync(tmp, data)
-  try {
-    fs.renameSync(tmp, to)
-  } catch (e) {
-    try { fs.unlinkSync(tmp) } catch {}
-    throw e
-  }
-}
-
-function isStrictlyNewer(existingVer, ourVer) {
-  const parse = (v) => {
-    const m = String(v || '').trim().match(/^(\d+)\.(\d+)\.(\d+)/)
-    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
-  }
-  const a = parse(existingVer)
-  const b = parse(ourVer)
-  if (!a || !b) return false
-  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]
-  return false
-}
-function readExistingModuleMeta(dst) {
-  try { return JSON.parse(fs.readFileSync(path.join(dst, 'module.json'), 'utf8')) } catch { return null }
-}
-
 export function publishModule(dir, srcDir = SRC_DIR) {
-  const dst = moduleDir(dir)
-  const existingMeta = readExistingModuleMeta(dst)
-  if (existingMeta && isStrictlyNewer(existingMeta.version, MODULE_VERSION)) return existingMeta
-  fs.mkdirSync(dst, { recursive: true })
-  const hash = createHash('sha256')
-  const files = ['chat-ui-enhance.js', 'chat-ui-enhance.css']
-  for (const f of files) {
-    const buf = fs.readFileSync(path.join(srcDir, f))
-    hash.update(f).update(buf)
-    writeAtomic(path.join(dst, f), buf)
-  }
-  const meta = {
+  return publishAssets(dir, srcDir, {
     id: 'chat-ui-enhance',
     pluginKey: PLUGIN_KEY,
     version: MODULE_VERSION,
-    loaderApi: 1,
     layer: 'theme',
     priority: 20,
-    requires: { 'ui-runtime': '^1.5.0' },
+    requires: { 'ui-runtime': '^1.6.0' },
     scripts: ['chat-ui-enhance.js'],
     styles: ['chat-ui-enhance.css'],
-    rev: hash.digest('hex').slice(0, 16),
-  }
-  writeAtomic(path.join(dst, 'module.json'), Buffer.from(JSON.stringify(meta, null, 2) + '\n', 'utf8'))
-  return meta
+  })
 }
 
 export function unpublishModule(dir) {
@@ -125,6 +70,13 @@ function searchDbPath() {
 
 function orchestrationDbPath() {
   return path.join(orcaDataDir(), 'orchestration.db')
+}
+
+export function findHistoryOpenerChunk(dir) {
+  const assetsDir = path.join(dir, 'resources', 'app.asar.unpacked', 'out', 'renderer', 'assets')
+  if (!fs.existsSync(assetsDir)) return { ok: false, file: null }
+  const hits = fs.readdirSync(assetsDir).filter((name) => /^open-existing-structured-session-[\w$-]+\.js$/.test(name))
+  return hits.length === 1 ? { ok: true, file: hits[0] } : { ok: false, file: null }
 }
 
 export function listOrchestrationWorkerSessionIds(options = {}) {
@@ -283,7 +235,6 @@ export function searchCjkSessions(args, options = {}) {
 }
 
 const NO_WORKTREE_SETTING = 'enableNoWorktreeMode'
-const LEGACY_NO_WORKTREE_SETTING = 'noWorktreeMode'
 const BLOCKED_PROJECTS_KEY = 'noWorktree.blockedProjects'
 const ALLOWED_PROJECTS_KEY = 'noWorktree.allowedProjects'
 
@@ -305,10 +256,7 @@ function toStringIds(value) {
 
 async function readNoWorktreeMode(orca) {
   const current = await orca.settings?.get?.(NO_WORKTREE_SETTING)
-  if (typeof current === 'boolean') return current
-  const legacy = await orca.settings?.get?.(LEGACY_NO_WORKTREE_SETTING)
-  if (typeof legacy === 'boolean') return legacy
-  return true
+  return typeof current === 'boolean' ? current : true
 }
 
 export async function isWorktreeBlocked(orca, projectId) {
@@ -401,13 +349,6 @@ export function checkOrcaCompat(dir, options = {}) {
 }
 
 export default async function activate(orca) {
-  try {
-    const current = await orca.settings?.get?.(NO_WORKTREE_SETTING)
-    if (current === undefined) {
-      const legacy = await orca.settings?.get?.(LEGACY_NO_WORKTREE_SETTING)
-      if (typeof legacy === 'boolean') await orca.settings?.set?.(NO_WORKTREE_SETTING, legacy)
-    }
-  } catch {}
   orca.hooks.on('workspace.create.before', (event, next) => handleWorktreeCreateBefore(orca, event, next))
   orca.commands.register('toggle-project-worktrees', async () => {
     const result = await toggleProjectWorktrees(orca)
@@ -422,6 +363,7 @@ export default async function activate(orca) {
       ])
       return { blocked: toStringIds(blocked), allowed: toStringIds(allowed) }
     }
+    if (args?.op === 'resolve-history-opener') return findHistoryOpenerChunk(orcaDir())
     return args?.op === 'list-worker-sessions' ? listOrchestrationWorkerSessionIds(args) : searchCjkSessions(args)
   })
   orca.commands.register('dismiss-notice', () => orca.host.call('statusBar.update', { id: 'notice', visible: false }).catch(() => {}))

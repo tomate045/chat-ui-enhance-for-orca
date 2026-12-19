@@ -1,7 +1,16 @@
+export default function mountUsage({
+  features,
+  resources,
+  whenReady,
+  pref,
+  onPrefChange,
+  affectsSelector,
+  watchMountedTargets,
+  uiLang,
+  t,
+}) {
   // Runtime reads native usage windows.
-  const USAGE_REV = 21
-  if (window.__cueUsage?.rev !== USAGE_REV) { whenReady(() => {
-    window.__cueUsage?.stop?.()
+  whenReady(() => {
     document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
     const usageRow = w => window.UIRuntime.ui.usageChip({
       label: w.k, percent: w.v, usedPercent: w.used, countdown: w.t,
@@ -57,7 +66,7 @@
     let rafId = null
     const schedule = () => {
       if (rafId !== null || stopped) return
-      rafId = requestAnimationFrame(() => { rafId = null; apply() })
+      rafId = resources.frame(() => { rafId = null; apply() })
     }
     const statusSelector = '[data-orca-status-bar], [data-usage-trigger]'
     const statusTargets = () => {
@@ -70,13 +79,13 @@
       { childList: true, subtree: true, characterData: true },
       (records) => { if (affectsSelector(records, '[data-usage-trigger], .cue-usage')) schedule() }, schedule)
     apply()
-    const timer = setInterval(schedule, 30000)
+    const timer = resources.interval(schedule, 30000)
     const unsubUsagePref = onPrefChange(apply)
-    window.__cueUsage = { rev: USAGE_REV, usageRow, stop: () => {
+    features.usage = { usageRow, stop: () => {
       stopped = true
-      if (rafId !== null) cancelAnimationFrame(rafId)
+      if (rafId !== null) resources.cancelFrame(rafId)
       rafId = null
-      clearInterval(timer)
+      resources.clear(timer)
       syncNative(false)
       document.documentElement.classList.remove('cue-meter-format')
       unsubUsagePref()
@@ -84,4 +93,5 @@
       document.querySelectorAll('.cue-usage').forEach((el) => el.remove())
       document.querySelectorAll('.cue-usage-src').forEach((el) => el.classList.remove('cue-usage-src'))
     } }
-  }) }
+  })
+}
