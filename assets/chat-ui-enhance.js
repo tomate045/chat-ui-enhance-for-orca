@@ -38,7 +38,7 @@
     try { instance.stopUpdateCheck?.() } catch (error) { recordError('stopUpdateCheck', error); console.error('[CUE] stopUpdateCheck', error) }
     if (window.__cue === instance) delete window.__cue
   }
-  const VERSION = '2026-12-20.10'
+  const VERSION = '2026-12-20.11'
 
   // 画面の body ができてから動かす（このファイルは <head> の中で読み込まれるため、最初は body がない）
   const whenReady = (fn) => (document.body ? fn() : document.addEventListener('DOMContentLoaded', fn, { once: true, signal: resources.signal }))
@@ -922,6 +922,7 @@ function mountHistory({
     const normalizeWorkspaceId = (id) => typeof id === 'string' ? id.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : ''
     const sameWorkspaceId = (a, b) => a === b || (Boolean(a && b) && normalizeWorkspaceId(a) === normalizeWorkspaceId(b))
     const recentClosedByWt = new Map() // wid -> Map(sid -> { session, expiresAt })
+    const checkingClosed = new Map()
     const knownOpenByTabId = new Map() // tabId -> { sid, wid, title, agent, hostId }
     const recordClosedTabs = (currentTabs) => {
       const now = Date.now()
@@ -931,6 +932,11 @@ function mountHistory({
         knownOpenByTabId.delete(tabId)
         if (!prev?.wid || !prev?.sid) continue
         closedAny = true
+        // A close can arrive before the next orchestration snapshot. Hold both
+        // cached Vault rows and temporary rows until a post-close lookup finishes.
+        if (typeof window.api?.plugins?.invokeCommand === 'function' && !workerSessionIds.has(prev.sid)) {
+          checkingClosed.set(prev.sid, {})
+        }
         const existing = sessionsByWt.get(prev.wid)
         if (existing?.some((s) => s.id === prev.sid)) continue
         if (!prev.title) continue
@@ -986,16 +992,30 @@ function mountHistory({
     let historyGeneration = 0
     const historyActive = () => historyReady && !historyStopped && pref('enableLeftHistory')
     let fetching = false, again = false
-    let workerSessionIds = new Set()
-    let releasedWorkers = new Map()
+    const WORKER_KEY = 'cue:worker-session-ids'
+    const savedWorkers = store.get(WORKER_KEY, [])
+    const workerSessionIds = new Set(Array.isArray(savedWorkers) ? savedWorkers.filter(id => typeof id === 'string') : [])
+    let workerMisses = 0
     const worktreeIds = () => [...new Set([...document.querySelectorAll(WT_SEL)].map((e) => e.dataset.worktreeId))]
     const refreshWorkerSessions = async (isCurrent) => {
+      const pending = new Map(checkingClosed)
       const result = await invokeWorker({ op: 'list-worker-sessions' }, isCurrent)
-      if (isCurrent() && result?.ok && Array.isArray(result.sessionIds)) {
-        workerSessionIds = new Set(result.sessionIds.filter((id) => typeof id === 'string'))
-        releasedWorkers = new Map((result.released || []).map(s => [s.id, s]))
-        for (const id of releasedWorkers.keys()) workerSessionIds.delete(id)
+      if (!isCurrent()) return false
+      if (result?.ok && Array.isArray(result.sessionIds)) {
+        workerMisses = 0
+        const size = workerSessionIds.size
+        for (const id of result.sessionIds) if (typeof id === 'string' && id) workerSessionIds.add(id)
+        if (workerSessionIds.size !== size) store.set(WORKER_KEY, [...workerSessionIds])
+      } else if (typeof window.api?.plugins?.invokeCommand === 'function') {
+        workerMisses++
+        if (workerMisses <= 3) scheduleFetch(250 * 2 ** (workerMisses - 1))
+        // Keep the last list on a cold-start failure. A prolonged IPC outage
+        // must not permanently disable ordinary history.
+        if (workerMisses === 1 && !workerSessionIds.size) return false
+        if (workerMisses <= 3) return true
       }
+      for (const [id, token] of pending) if (checkingClosed.get(id) === token) checkingClosed.delete(id)
+      return true
     }
     const fetchAll = async () => {
       const api = window.api?.aiVault
@@ -1005,7 +1025,7 @@ function mountHistory({
       const isCurrent = () => historyActive() && generation === historyGeneration
       fetching = true; again = false
       try {
-        await refreshWorkerSessions(isCurrent)
+        if (!await refreshWorkerSessions(isCurrent)) return
         const targets = worktreeIds().map((id) => ({ id, path: wtPath(id) })).filter((item) => item.path)
         let cursor = 0
         const worker = async () => {
@@ -1030,12 +1050,6 @@ function mountHistory({
                 !workerSessionIds.has(x.structuredSession.sessionId))
                 .map((x) => ({ id: x.structuredSession.sessionId, title: (x.title || '').trim(), agent: x.agent, hostId: x.executionHostId, pairingRevision: x.hostPairingRevision, at: sessionActivityAt(x), ss: { ...x.structuredSession, workspaceId: id } }))
                 .filter((x) => x.title)
-              // Vault can omit old workers outside the 200 most recent sessions.
-              const known = new Set(list.map(s => s.id))
-              for (const s of releasedWorkers.values()) {
-                if (!sameWorkspaceId(s.wid, id) || known.has(s.id) || !s.title?.trim()) continue
-                list.push({ ...s, at: s.at || s.releasedAt, ss: { workspaceId: id, sessionId: s.id } })
-              }
               list.sort((a, b) => b.at - a.at)
               sessionsByWt.set(id, list)
             } catch (e) {
@@ -1101,14 +1115,7 @@ function mountHistory({
     const ARCHIVE_KEY = 'cue:archived-sessions'
     const archivedSet = new Set(store.get(ARCHIVE_KEY, []))
     const archiveKey = (wid, sid) => `${wid}::${sid}`
-    const RESTORED_KEY = 'cue:restored-workers'
-    const restoredWorkers = new Map(store.get(RESTORED_KEY, []))
-    const autoArchived = (wid, sid) => {
-      const s = releasedWorkers.get(sid)
-      return !!s && sameWorkspaceId(s.wid, wid) && !(s.reopenedAt > s.releasedAt)
-        && !isPinned(wid, sid) && restoredWorkers.get(archiveKey(wid, sid)) !== s.releasedAt
-    }
-    const isArchived = (wid, sid) => archivedSet.has(archiveKey(wid, sid)) || autoArchived(wid, sid)
+    const isArchived = (wid, sid) => archivedSet.has(archiveKey(wid, sid))
     // 起動時は必ず閉じた状態から始めるため、アーカイブ枠の展開状態はメモリ内のみに保持する
     const expandedArchiveWts = new Set()
     const isArchiveExpanded = (wid) => expandedArchiveWts.has(wid)
@@ -1126,12 +1133,7 @@ function mountHistory({
     const unarchiveSession = (wid, sid, opts = {}) => {
       const k = archiveKey(wid, sid)
       justArchived.delete(k)
-      const auto = autoArchived(wid, sid)
-      if (auto) {
-        restoredWorkers.set(k, releasedWorkers.get(sid).releasedAt)
-        store.set(RESTORED_KEY, [...restoredWorkers])
-      }
-      if (!archivedSet.delete(k) && !opts.restorePin && !auto) return
+      if (!archivedSet.delete(k) && !opts.restorePin) return
       store.set(ARCHIVE_KEY, [...archivedSet])
       if (opts.restorePin) {
         pinnedSet.add(pinKey(wid, sid))
@@ -1432,9 +1434,9 @@ function mountHistory({
         const activeSessions = []
         const archivedSessions = []
         for (const s of sessions) {
-          if (workerSessionIds.has(s.id)) continue
+          if (workerSessionIds.has(s.id) || (checkingClosed.has(s.id) && !openIds.has(s.id))) continue
           const ak = archiveKey(wid, s.id)
-          if (archivedSet.has(ak) || (!openIds.has(s.id) && autoArchived(wid, s.id))) {
+          if (archivedSet.has(ak)) {
             if (!openIds.has(s.id)) justArchived.delete(ak)
             archivedSessions.push(s)
           } else {
@@ -2149,6 +2151,8 @@ function mountHistory({
     }
     const stopUpdates = () => {
       updating = false
+      checkingClosed.clear()
+      workerMisses = 0
       historyGeneration++
       again = false
       resources.clear(slowTimer)

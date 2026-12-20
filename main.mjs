@@ -79,51 +79,25 @@ export function findHistoryOpenerChunk(dir) {
 }
 
 export function listOrchestrationWorkerSessionIds(options = {}) {
-  let db, domain
+  let db
   try {
     const DatabaseSync = process.getBuiltinModule?.('node:sqlite')?.DatabaseSync
     const dbPath = options.dbPath ?? orchestrationDbPath()
     if (!DatabaseSync || !fs.existsSync(dbPath)) return { ok: false, sessionIds: [] }
     db = new DatabaseSync(dbPath, { readOnly: true })
-    const rows = db.prepare(`SELECT process_incarnation, pane_key, worktree_id, release_state,
-      unixepoch(release_completed_at) * 1000 AS releasedAt FROM worker_terminal_resources
-      WHERE process_incarnation LIKE 'structured:%' OR pane_key LIKE 'structured-agent-session-%'
-      ORDER BY created_at, id`).all()
+    const rows = db.prepare(`SELECT DISTINCT process_incarnation, pane_key FROM worker_terminal_resources
+      WHERE process_incarnation LIKE 'structured:%' OR pane_key LIKE 'structured-agent-session-%'`).all()
     const sessionIds = new Set()
-    const latest = new Map()
-    for (const row of rows) {
-      const { process_incarnation, pane_key } = row
+    for (const { process_incarnation, pane_key } of rows) {
       const fromProcess = /^structured:([^:\s]+)$/.exec(process_incarnation)?.[1]
       const fromPane = /^structured-agent-session-([^:\s]+):/.exec(pane_key)?.[1]
       if (fromProcess) sessionIds.add(fromProcess)
       if (fromPane) sessionIds.add(fromPane)
-      if (fromProcess && fromPane && fromProcess !== fromPane) continue
-      if (fromProcess || fromPane) latest.set(fromProcess || fromPane, row)
     }
-    const released = []
-    if ([...latest.values()].some(row => row.release_state === 'released')) {
-      domain = new DatabaseSync(path.join(path.dirname(dbPath), 'agent-session-domain.db'), { readOnly: true })
-      // Only metadata for surviving sessions. Never recreate deleted chats from archived transcripts.
-      const read = domain.prepare(`SELECT
-        json_extract(record_json,'$.location.workspaceId') AS wid,
-        json_extract(record_json,'$.location.executionHostId') AS hostId,
-        json_extract(record_json,'$.conversationName') AS title,
-        json_extract(record_json,'$.provider') AS agent,
-        json_extract(record_json,'$.updatedAt') AS at,
-        json_extract(record_json,'$.reopenedAt') AS reopenedAt
-        FROM agent_session_records WHERE session_id = ?`)
-      for (const [id, row] of latest) {
-        if (row.release_state !== 'released' || !row.releasedAt || !row.worktree_id) continue
-        const meta = read.get(id)
-        if (!meta || meta.wid !== row.worktree_id) continue
-        released.push({ id, ...meta, releasedAt: row.releasedAt })
-      }
-    }
-    return { ok: true, sessionIds: [...sessionIds], released }
+    return { ok: true, sessionIds: [...sessionIds] }
   } catch {
     return { ok: false, sessionIds: [] }
   } finally {
-    try { domain?.close() } catch {}
     try { db?.close() } catch {}
   }
 }
@@ -389,6 +363,7 @@ export function missingUiDependencies(dir) {
 }
 
 export default async function activate(orca) {
+  let lastWorkerLookup
   orca.hooks.on('workspace.create.before', (event, next) => handleWorktreeCreateBefore(orca, event, next))
   orca.commands.register('toggle-project-worktrees', async () => {
     const result = await toggleProjectWorktrees(orca)
@@ -404,7 +379,12 @@ export default async function activate(orca) {
       return { blocked: toStringIds(blocked), allowed: toStringIds(allowed) }
     }
     if (args?.op === 'resolve-history-opener') return findHistoryOpenerChunk(orcaDir())
-    return args?.op === 'list-worker-sessions' ? listOrchestrationWorkerSessionIds(args) : searchCjkSessions(args)
+    if (args?.op !== 'list-worker-sessions') return searchCjkSessions(args)
+    const result = listOrchestrationWorkerSessionIds()
+    const summary = result.ok ? result.sessionIds.length : 'unavailable'
+    if (lastWorkerLookup !== summary) orca.log?.('chat-ui-enhance: worker history exclusions: ' + summary)
+    lastWorkerLookup = summary
+    return result
   })
   orca.commands.register('dismiss-notice', () => {
     return orca.host.call('statusBar.update', { id: 'notice', visible: false }).catch(() => {})
