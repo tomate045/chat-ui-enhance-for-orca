@@ -15,6 +15,7 @@ export default function mountHistory({
   t,
   recordError,
   syncFlatRepoClasses,
+  sessionActivityAt,
 }) {
   // 4. 左の一覧に、閉じた会話も並べる（ChatGPT・Claude のように、開いているタブかどうかに関係なく全部出す）
   //    会話は「ワークツリー + セッション ID」で扱う。題名は表示にだけ使う。
@@ -227,11 +228,14 @@ export default function mountHistory({
     const historyActive = () => historyReady && !historyStopped && pref('enableLeftHistory')
     let fetching = false, again = false
     let workerSessionIds = new Set()
+    let releasedWorkers = new Map()
     const worktreeIds = () => [...new Set([...document.querySelectorAll(WT_SEL)].map((e) => e.dataset.worktreeId))]
     const refreshWorkerSessions = async (isCurrent) => {
       const result = await invokeWorker({ op: 'list-worker-sessions' }, isCurrent)
       if (isCurrent() && result?.ok && Array.isArray(result.sessionIds)) {
         workerSessionIds = new Set(result.sessionIds.filter((id) => typeof id === 'string'))
+        releasedWorkers = new Map((result.released || []).map(s => [s.id, s]))
+        for (const id of releasedWorkers.keys()) workerSessionIds.delete(id)
       }
     }
     const fetchAll = async () => {
@@ -265,9 +269,15 @@ export default function mountHistory({
               if (!isCurrent()) break
               const list = (r?.sessions || []).filter((x) => sameWorkspaceId(x.structuredSession?.workspaceId, id) &&
                 !workerSessionIds.has(x.structuredSession.sessionId))
-                .map((x) => ({ id: x.structuredSession.sessionId, title: (x.title || '').trim(), agent: x.agent, hostId: x.executionHostId, pairingRevision: x.hostPairingRevision, at: Date.parse(x.updatedAt || x.modifiedAt || x.createdAt) || 0, ss: { ...x.structuredSession, workspaceId: id } }))
+                .map((x) => ({ id: x.structuredSession.sessionId, title: (x.title || '').trim(), agent: x.agent, hostId: x.executionHostId, pairingRevision: x.hostPairingRevision, at: sessionActivityAt(x), ss: { ...x.structuredSession, workspaceId: id } }))
                 .filter((x) => x.title)
-                .sort((a, b) => b.at - a.at)
+              // Vault can omit old workers outside the 200 most recent sessions.
+              const known = new Set(list.map(s => s.id))
+              for (const s of releasedWorkers.values()) {
+                if (!sameWorkspaceId(s.wid, id) || known.has(s.id) || !s.title?.trim()) continue
+                list.push({ ...s, at: s.at || s.releasedAt, ss: { workspaceId: id, sessionId: s.id } })
+              }
+              list.sort((a, b) => b.at - a.at)
               sessionsByWt.set(id, list)
             } catch (e) {
               recordError?.('left-column.listSessions', e)
@@ -332,7 +342,14 @@ export default function mountHistory({
     const ARCHIVE_KEY = 'cue:archived-sessions'
     const archivedSet = new Set(store.get(ARCHIVE_KEY, []))
     const archiveKey = (wid, sid) => `${wid}::${sid}`
-    const isArchived = (wid, sid) => archivedSet.has(archiveKey(wid, sid))
+    const RESTORED_KEY = 'cue:restored-workers'
+    const restoredWorkers = new Map(store.get(RESTORED_KEY, []))
+    const autoArchived = (wid, sid) => {
+      const s = releasedWorkers.get(sid)
+      return !!s && sameWorkspaceId(s.wid, wid) && !(s.reopenedAt > s.releasedAt)
+        && !isPinned(wid, sid) && restoredWorkers.get(archiveKey(wid, sid)) !== s.releasedAt
+    }
+    const isArchived = (wid, sid) => archivedSet.has(archiveKey(wid, sid)) || autoArchived(wid, sid)
     // 起動時は必ず閉じた状態から始めるため、アーカイブ枠の展開状態はメモリ内のみに保持する
     const expandedArchiveWts = new Set()
     const isArchiveExpanded = (wid) => expandedArchiveWts.has(wid)
@@ -350,7 +367,12 @@ export default function mountHistory({
     const unarchiveSession = (wid, sid, opts = {}) => {
       const k = archiveKey(wid, sid)
       justArchived.delete(k)
-      if (!archivedSet.delete(k) && !opts.restorePin) return
+      const auto = autoArchived(wid, sid)
+      if (auto) {
+        restoredWorkers.set(k, releasedWorkers.get(sid).releasedAt)
+        store.set(RESTORED_KEY, [...restoredWorkers])
+      }
+      if (!archivedSet.delete(k) && !opts.restorePin && !auto) return
       store.set(ARCHIVE_KEY, [...archivedSet])
       if (opts.restorePin) {
         pinnedSet.add(pinKey(wid, sid))
@@ -632,19 +654,17 @@ export default function mountHistory({
         }
         const items = orcaItemsOf(box)
         const nowMs = Date.now()
-        const openDomOlderAt = new Map()
         const openExtraSessions = []
         const sessionIds = new Set(sessions.map((s) => s.id))
         if (tabs) {
           for (const { row } of items) {
             const t = sessionIdOfRow(row, tabs)
             if (!t?.sid) continue
-            const domAt = parseDomOlderAt(row, nowMs)
-            if (domAt != null) openDomOlderAt.set(t.sid, domAt)
             if (!sessionIds.has(t.sid) && !workerSessionIds.has(t.sid)) {
               const ak = archiveKey(wid, t.sid)
               if (!archivedSet.has(ak)) {
-                openExtraSessions.push({ id: t.sid, title: titleOf(row), at: domAt ?? nowMs, _openOnly: true })
+                // 履歴にまだ載っていない開いた会話だけ、Orca の行の表示から時刻を推定する。
+                openExtraSessions.push({ id: t.sid, title: titleOf(row), at: parseDomOlderAt(row, nowMs) ?? nowMs, _openOnly: true })
                 sessionIds.add(t.sid)
               }
             }
@@ -655,17 +675,17 @@ export default function mountHistory({
         for (const s of sessions) {
           if (workerSessionIds.has(s.id)) continue
           const ak = archiveKey(wid, s.id)
-          if (archivedSet.has(ak)) {
+          if (archivedSet.has(ak) || (!openIds.has(s.id) && autoArchived(wid, s.id))) {
             if (!openIds.has(s.id)) justArchived.delete(ak)
             archivedSessions.push(s)
           } else {
-            const domAt = openDomOlderAt.get(s.id)
-            const domIsMultiDay = domAt != null && (nowMs - domAt) >= 2 * 86400000
-            activeSessions.push(domIsMultiDay && s.at >= todayStart ? { ...s, at: domAt } : s)
+            activeSessions.push(s)
           }
         }
-        if (openExtraSessions.length) activeSessions.push(...openExtraSessions)
-        if (openDomOlderAt.size || openExtraSessions.length) activeSessions.sort((a, b) => b.at - a.at)
+        if (openExtraSessions.length) {
+          activeSessions.push(...openExtraSessions)
+          activeSessions.sort((a, b) => b.at - a.at)
+        }
 
         // ピン留めを先頭に並べ、日付区切りを計算する（ピン留めがあるとき、または 4 件以上かつ 2 期間以上のときに出す）
         const pinnedList = [], unpinnedList = []
@@ -734,7 +754,7 @@ export default function mountHistory({
                 }
               }
             }
-            const archived = !!(t?.sid && isArchived(wid, t.sid))
+            const archived = !!(t?.sid && archivedSet.has(archiveKey(wid, t.sid)))
             if (item.classList.contains('cue-archived-hidden') !== archived) item.classList.toggle('cue-archived-hidden', archived)
             setOpenOrder(item, orderFor(t && rank.has(t.sid) ? rank.get(t.sid) : -1))
             const pinned = !!(t?.sid && !archived && isPinned(wid, t.sid))
@@ -777,6 +797,8 @@ export default function mountHistory({
         const haveSeps = new Map([...box.querySelectorAll(':scope > .cue-date-sep:not(.cue-archive-sep)')].map((el) => [el.dataset.bucket, el]))
         const keepSeps = new Set(useDateSeps ? bucketStarts.map(([b]) => b) : [])
         for (const [b, el] of haveSeps) if (!keepSeps.has(b)) el.remove()
+        const focusedBucket = currentFocusedSid ? bucketOfSid.get(currentFocusedSid) : null
+        let prevFolded = false
         if (useDateSeps) {
           for (let si = 0; si < bucketStarts.length; si++) {
             const [b, idx] = bucketStarts[si]
@@ -798,7 +820,10 @@ export default function mountHistory({
             if (el.getAttribute('aria-expanded') !== expStr) el.setAttribute('aria-expanded', expStr)
             const isFirst = si === 0
             if (el.classList.contains('cue-flat-first') !== isFirst) el.classList.toggle('cue-flat-first', isFirst)
+            const afterFolded = si > 0 && prevFolded
+            if (el.classList.contains('cue-after-folded') !== afterFolded) el.classList.toggle('cue-after-folded', afterFolded)
             setOrder(el, String(idx * 2))
+            prevFolded = isFolded && focusedBucket !== b
           }
         }
 
@@ -818,6 +843,10 @@ export default function mountHistory({
           if (archSep.classList.contains('cue-bucket-folded') !== !expanded) archSep.classList.toggle('cue-bucket-folded', !expanded)
           const expStr = String(expanded)
           if (archSep.getAttribute('aria-expanded') !== expStr) archSep.setAttribute('aria-expanded', expStr)
+          const archFirst = !useDateSeps && ordered.length === 0
+          if (archSep.classList.contains('cue-flat-first') !== archFirst) archSep.classList.toggle('cue-flat-first', archFirst)
+          const archAfterFolded = useDateSeps && prevFolded
+          if (archSep.classList.contains('cue-after-folded') !== archAfterFolded) archSep.classList.toggle('cue-after-folded', archAfterFolded)
           setOrder(archSep, '10000')
           if (expanded) {
             archivedSessions.forEach((s, j) => {
@@ -897,6 +926,7 @@ export default function mountHistory({
           if (generation !== historyGeneration) return
           opened = r === true
           if (opened) {
+            if (isArchived(wid, s.id)) unarchiveSession(wid, s.id)
             try {
               const state = orca.store?.getState?.()
               if (state && state.activeWorktreeId === initial && initial !== wid) state.setActiveWorktree(wid)
@@ -1091,7 +1121,6 @@ export default function mountHistory({
         const wid = wt && wt.getAttribute('data-worktree-id')
         const s = (sessionsByWt.get(wid) || []).find((x) => x.id === closed.dataset.session)
         if (s) {
-          if (wid && isArchived(wid, s.id)) unarchiveSession(wid, s.id)
           reopen(s, wid)
         }
         return
@@ -1174,7 +1203,7 @@ export default function mountHistory({
         resources.listen(b, 'click', () => { closeMenu(true); onRun() })
         return b
       }
-      const archived = !!(wid && isArchived(wid, s.id))
+      const archived = !!(wid && !openTabId && isArchived(wid, s.id))
       const primaryActions = [], closeAndArchive = [], rename = [], deleteItems = []
       if (archived) {
         primaryActions.push(menuItem('cue-ctx-unarchive', UNARCHIVE_ICON, t('アーカイブを解除', 'Unarchive'), () => unarchiveSession(wid, s.id)))
@@ -1288,6 +1317,29 @@ export default function mountHistory({
         if (refresh) void fetchAll()
       })
     }
+    // 並び順を変えると、Orca は直前に上端にあった見出しを新しい位置の開始点へスクロールする。
+    // 2 番目以降の見出しの開始点は上の余白（pt-1）を含むが、上端に固定された見出しは余白を外すため、
+    // そのままでは見出しと中身の間が先頭の見出しより余白の分だけ広がる。余白の分だけ進めて先頭と揃える。
+    // 進めた分は次の切り替えでも引き継がれるので、先頭の見出しに戻ったときは開始点へ戻す。
+    const alignStickyHeader = () => {
+      const scroller = document.querySelector(`${SIDEBAR} .worktree-sidebar-scrollbar`)
+      const active = scroller?.querySelector('[data-worktree-sticky-header-active][data-worktree-virtual-row-size]')
+      if (!active) return
+      const start = Number(active.dataset.worktreeVirtualRowStart)
+      const sizes = [...scroller.querySelectorAll('[data-worktree-sticky-header][data-worktree-virtual-row-size]')]
+        .map((el) => Number(el.dataset.worktreeVirtualRowSize))
+      const spacing = Number(active.dataset.worktreeVirtualRowSize) - Math.min(...sizes)
+      const offset = scroller.scrollTop - start
+      if (spacing >= 0 && spacing <= 8 && Math.abs(offset) <= 8 && Math.abs(offset - spacing) >= 1) {
+        scroller.scrollTop = start + spacing
+      }
+    }
+    let alignTimer = null
+    const queueStickyAlign = () => {
+      resources.clear(alignTimer)
+      resources.frame(() => resources.frame(alignStickyHeader))
+      alignTimer = resources.timeout(() => { alignTimer = null; alignStickyHeader() }, 300)
+    }
     let unsubStore, slowTimer, sidebarObserver
     let updating = false
     const onSidebarMutations = (records) => {
@@ -1317,6 +1369,8 @@ export default function mountHistory({
           if (refresh) {
             if (recordClosedTabs(agentTabs(state.unifiedTabsByWorktree))) scheduleFetch(1500)
           }
+          if (state.projectOrderBy !== previous?.projectOrderBy || state.sortBy !== previous?.sortBy
+            || state.groupBy !== previous?.groupBy) queueStickyAlign()
           if (refresh || state.agentStatusByPaneKey !== previous?.agentStatusByPaneKey
             || state.agentStatusEpoch !== previous?.agentStatusEpoch
             || state.activeWorktreeId !== previous?.activeWorktreeId

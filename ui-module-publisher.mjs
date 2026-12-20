@@ -56,18 +56,38 @@ function readExistingModuleMeta(dst) {
   try { return JSON.parse(fs.readFileSync(path.join(dst, 'module.json'), 'utf8')) } catch { return null }
 }
 
-export function publishAssets(orcaDir, srcDir, spec) {
+const SAFE_ASSET_NAME = /^(?!.*\.\.)[\w.-]+\.(?:js|css)$/
+
+export function publishAssets(orcaDir, srcDir, spec, { installed = false } = {}) {
+  const names = [...(spec.scripts || []), ...(spec.styles || [])]
+  for (const name of names) {
+    if (typeof name !== 'string' || !SAFE_ASSET_NAME.test(name)) {
+      throw Error('Invalid asset file name: ' + name)
+    }
+  }
   const dst = path.join(orcaDir, 'ui-module-loader', 'modules', spec.pluginKey)
   const existing = readExistingModuleMeta(dst)
-  if (existing && isStrictlyNewer(existing.version, spec.version)) return existing
-  const files = [...spec.scripts, ...spec.styles].map(name =>
-    [name, fs.readFileSync(path.join(srcDir, name))])
+  if (!installed && existing && isStrictlyNewer(existing.version, spec.version)) return existing
+  function update(name, data) {
+    const file = path.join(dst, name)
+    if (installed && fs.existsSync(file) && fs.readFileSync(file).equals(Buffer.from(data))) return
+    writeAtomic(file, data)
+  }
+  const files = names.map(name => [name, fs.readFileSync(path.join(srcDir, name))])
   const hash = crypto.createHash('sha256')
   for (const [name, data] of files) {
     hash.update(name).update(data)
-    writeAtomic(path.join(dst, name), data)
+    update(name, data)
   }
   const meta = { ...spec, loaderApi: 1, rev: hash.digest('hex').slice(0, 16) }
-  writeAtomic(path.join(dst, 'module.json'), JSON.stringify(meta, null, 2) + '\n')
+  update('module.json', JSON.stringify(meta, null, 2) + '\n')
+  if (existing) {
+    const keep = new Set(names)
+    for (const prev of [...(existing.scripts || []), ...(existing.styles || [])]) {
+      if (typeof prev === 'string' && SAFE_ASSET_NAME.test(prev) && !keep.has(prev)) {
+        try { fs.unlinkSync(path.join(dst, prev)) } catch {}
+      }
+    }
+  }
   return meta
 }

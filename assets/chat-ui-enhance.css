@@ -10,8 +10,13 @@ html:root {
   --cue-radius-xs: 4px; --cue-radius-sm: 6px; --cue-radius-md: 8px;
   --cue-radius-lg: 10px; --cue-radius-xl: 14px;   /* Orca の rounded-lg / rounded-xl と同じ */
   --cue-text-meta: 11px; --cue-text-label: 12px; --cue-text-body: 13px; --cue-text-title: 15px;
+  /* 1 行の UI 文字（11〜13px）の行の高さ。部品の高さはどれも偶数なので、行も偶数にする（奇数だと行の箱が 0.5px 位置に置かれ、字面が丸めで 0.5px ずれる） */
+  --cue-line-ui: 16px;
+  /* 複数行の文字の行の高さ（偶数）: 12px の抜粋・説明は 18、13px のお知らせは 20（Orca の本文の既定と同じ） */
+  --cue-line-label: 18px; --cue-line-body: 20px;
+  /* 字間: UI の部品は部品ごとに持たず、Orca の既定（body の .01em）を継ぐ。読み書きする文章（回答・吹き出し・入力欄）だけ少し開ける */
+  --cue-tracking-read: 0.02em;
   --cue-h-mini: 20px; --cue-h-chip: 24px; --cue-h-icon: 28px; --cue-h-row: 30px; --cue-h-btn-lg: 32px;
-  --cue-gap-row: 2px; --cue-edge: 12px; --cue-inset: 8px;
   /* 文字の濃さ: foreground ＞ soft 80 ＞ muted（Orca 標準の --muted-foreground に統一） */
   --cue-fg-soft: color-mix(in srgb, var(--foreground) 80%, transparent);
   --cue-fg-muted: var(--muted-foreground);
@@ -19,12 +24,41 @@ html:root {
   --cue-hair: var(--border);
   --cue-fill-hover: color-mix(in srgb, var(--foreground) 5%, transparent);
   --cue-fill-press: color-mix(in srgb, var(--foreground) 8%, transparent);
-  /* 余白・図形・操作領域。Orca の仮想行やホスト固有の補正値は各ルールに残す。 */
-  --cue-space-xs: 4px; --cue-space-sm: 6px; --cue-space-md: 10px; --cue-space-lg: 16px;
-  --cue-glyph-sm: 14px; --cue-glyph: 16px; --cue-action: 26px;
+  /* 余白の段階: 4 を基本単位、2 を半段とする。余白・間隔・はみ出しはすべてこの段階（またはその計算）で書く。
+     純正の余白は前提にせず、上書きする場所では一度この段階の値で置き換える */
+  --cue-space-2xs: 2px; --cue-space-xs: 4px; --cue-space-sm: 8px; --cue-space-md: 12px;
+  --cue-space-lg: 16px; --cue-space-xl: 24px; --cue-space-2xl: 32px;
+  --cue-glyph-xs: 12px; --cue-glyph-sm: 14px; --cue-glyph: 16px; --cue-glyph-lg: 22px; --cue-action: 26px;
+  --cue-text-display: 22px;   /* ホームの見出し */
+  --cue-h-close: 18px;        /* タブの閉じるボタン */
+  --cue-dot: 6px;             /* 状態の点 */
+  --cue-meter-w: 56px; --cue-meter-h: 4px;   /* 使用量のメーター */
+  --cue-toast-w: 300px; --cue-home-w: 680px;
+  /* 左カラムのグリッド（横）。溝は純正ナビの px-2 と同じ 8。左右対称。
+     カラムの内側の端 →（溝）→ 面の線 →（内側）→ アイコン枠 16（14 の絵は中央）→（間）→ 文字の線 = 面 + 32。
+     検索欄・新しいチャット・セクション見出し・プロジェクト行・日付見出し・会話行・検索結果はすべてこの線に乗る */
+  --cue-side-gutter: var(--cue-space-sm);
+  --cue-side-pad: var(--cue-space-sm);
+  --cue-side-icon: var(--cue-glyph);
+  --cue-side-gap: var(--cue-space-sm);
+  --cue-side-text: calc(var(--cue-side-pad) + var(--cue-side-icon) + var(--cue-side-gap));
+  /* 左カラムのグリッド（縦）。行の高さ 30 ＋ 行間 2 で 32 刻み。小見出しは 24。まとまりの間は 16 */
+  --cue-side-row: var(--cue-h-row);
+  --cue-side-row-gap: var(--cue-space-2xs);
+  --cue-side-label: var(--cue-h-chip);
+  --cue-side-group-gap: var(--cue-space-xs);   /* 日付の見出しの前（親の gap 2 と合わせて 6） */
+  --cue-side-section-gap: var(--cue-space-lg); /* プロジェクトとプロジェクトの間 */
+  /* タブ（純正・新規チャットの仮タブ・横断タブで共通）の幅 */
+  --cue-tab-w: 232px; --cue-tab-min-w: 120px;
+  --cue-tab-top: 4px;    /* 帯の上端からタブまで */
+  --cue-tab-foot: 4px;   /* タブの面（角丸長方形）の下から帯の下端まで。--cue-tab-top と同じにして、題名を戻る/進む・＋・ウィンドウ操作と同じ中心線に置く */
+  --cue-tab-curve: 4px;   /* アクティブなタブの根元のカーブ（外向き）。足元の高さ（4）に揃えて控えめにする */
+  --cue-tab-divider: 14px;   /* 非アクティブなタブ同士の区切り線の高さ（タブの面 28 の半分） */
+  --cue-scrollbar: 14px;   /* 細いスクロールバーの幅（中の線は透明な枠 4 で細く見せる） */
   --cue-shadow-line: 0 0 0 1px var(--cue-hair);
   --cue-shadow-selected: inset 0 0 0 1px var(--cue-hair);
   --cue-focus: 0 0 0 1.5px var(--ring, currentColor);
+  --cue-focus-inset: inset 0 0 0 1.5px var(--ring, currentColor);   /* はみ出すと切れる場所（一覧の行など）用 */
   /* 操作への反応、短い切替、色の復帰、面の展開 */
   --cue-dur-quick: 90ms; --cue-dur-swap: 120ms; --cue-dur-base: 150ms; --cue-dur-panel: 180ms;
   --cue-rise: 4px; --cue-scale: .98;
@@ -33,15 +67,12 @@ html:root {
   --cue-ease: var(--cue-dur-base) var(--cue-ease-std);   /* 色の変化。ホバー中だけ下の「モーション」で 90ms に縮める */
   /* チャット固有の面と通知は CUE の影を使う。メニューとダイアログは Runtime に合わせる。 */
   --cue-shadow-float: var(--cue-shadow-line), var(--cue-drop-float);
-  --app-header-height: 43px;
-  --workspace-tab-row-height: var(--app-header-height);
-  --cue-panel-side: var(--cue-space-sm);
-  --cue-panel-bottom: var(--cue-space-sm);
   --cue-status-height: 30px;
-  --cue-chat-inset: 6px;
-  --cue-composer-edge: var(--cue-space-lg);
-  --cue-composer-overhang: calc(var(--cue-chat-inset) - var(--cue-composer-edge));
-  --cue-footer-gap: var(--cue-inset);
+  /* 本文の文字の線 = 本文の段の端（純正の px-[5px] は打ち消す）。入力欄の段も同じ幅・同じ中心 */
+  --cue-chat-inset: var(--cue-space-sm);   /* 本文の中で面だけ外へ広げる行（ツール行など）の張り出し */
+  --cue-composer-edge: var(--cue-space-lg);   /* 入力欄の面の端から文字まで */
+  --cue-composer-overhang: calc(-1 * var(--cue-composer-edge));
+  --cue-footer-gap: var(--cue-space-sm);
   --cue-footer-height: 22px;
   --cue-composer-bottom: var(--cue-space-md);
   /* 折りたたみの矢印（lucide の chevron-down） */
@@ -75,17 +106,27 @@ html.dark:root {
 }
 
 /* ---------- 0. 画面全体 ---------- */
-/* UI の日本語を Noto Sans JP に統一（未インストールなら Yu Gothic UI）。端末とエディターは各自の等幅フォントのまま */
+/* UI の文字は Noto Sans JP 1 つ（英字も同じ）。英字だけ別のフォントにすると、日本語を含む行だけ行の箱が高くなり字面が下がる。
+   端末とエディターは各自の等幅フォントのまま。
+   PC に入っている Noto を読み直し、行の箱の上下の余白だけを詰め直す（字形とベースラインからの位置は変えない）。
+   元の値（上 116% / 下 28.8%）は上が重く、字面が行の中央より 0.07em 下がる（11px で 1px）。
+   上 112% / 下 36% なら、11〜15px のどの大きさでも px に丸めたあとの字面の中心が行の中央から 0.5px 以内に入る。
+   名前は、純正の "Noto Sans JP" と同じファイルが選ばれるものだけを使う。PostScript 名（NotoSansJP-Regular など）は、
+   旧版の OTF も入っている PC ではそちらが選ばれ、同じ 400 でも 3 割ほど太く描かれる。Regular だけは完全名で見つからないので、ファミリー名で引く */
+@font-face { font-family: "CUE Noto Sans JP"; src: local("Noto Sans JP Thin"); font-weight: 100; ascent-override: 112%; descent-override: 36%; line-gap-override: 0%; }
+@font-face { font-family: "CUE Noto Sans JP"; src: local("Noto Sans JP ExtraLight"); font-weight: 200; ascent-override: 112%; descent-override: 36%; line-gap-override: 0%; }
+@font-face { font-family: "CUE Noto Sans JP"; src: local("Noto Sans JP Light"); font-weight: 300; ascent-override: 112%; descent-override: 36%; line-gap-override: 0%; }
+@font-face { font-family: "CUE Noto Sans JP"; src: local("Noto Sans JP"); font-weight: 400; ascent-override: 112%; descent-override: 36%; line-gap-override: 0%; }
+@font-face { font-family: "CUE Noto Sans JP"; src: local("Noto Sans JP Medium"); font-weight: 500; ascent-override: 112%; descent-override: 36%; line-gap-override: 0%; }
+@font-face { font-family: "CUE Noto Sans JP"; src: local("Noto Sans JP SemiBold"); font-weight: 600; ascent-override: 112%; descent-override: 36%; line-gap-override: 0%; }
+@font-face { font-family: "CUE Noto Sans JP"; src: local("Noto Sans JP Bold"); font-weight: 700; ascent-override: 112%; descent-override: 36%; line-gap-override: 0%; }
+@font-face { font-family: "CUE Noto Sans JP"; src: local("Noto Sans JP ExtraBold"); font-weight: 800; ascent-override: 112%; descent-override: 36%; line-gap-override: 0%; }
+@font-face { font-family: "CUE Noto Sans JP"; src: local("Noto Sans JP Black"); font-weight: 900; ascent-override: 112%; descent-override: 36%; line-gap-override: 0%; }
 :root, html.native-shell {
-  --cue-font: "Geist", "Noto Sans JP", "Yu Gothic UI", "Meiryo UI", sans-serif;
+  --cue-font: "CUE Noto Sans JP", "Noto Sans JP", sans-serif;
   --app-font-family: var(--cue-font) !important;
   --font-sans: var(--cue-font) !important;
   --default-font-family: var(--cue-font) !important;
-  /* 10px / 11px の極小文字を 1 段階だけ大きく（日本語が潰れるため） */
-  --text-3xs: 0.6875rem !important;
-  --text-2xs: 0.71875rem !important;
-  /* 非アクティブなタブの灰色の塗りを薄く */
-  --tab-contrast-mix: 3% !important;
 }
 
 /* 区切り線: Orca 純正の --border / --sidebar-border に揃え、右パネル・Bots の境界も --sidebar-border に統一 */
@@ -93,61 +134,126 @@ html.dark:root {
   --worktree-sidebar-section-divider: var(--sidebar-border) !important;
 }
 
-/* タブ: 余白・高さ・間隔は Orca 自身の CSS 変数（--pill-height / --tab-strip-inset / --tab-strip-gap）で揃え、
-   CUE 側はチップの見た目（角丸・色・影）と幅上限だけを整える。
-   行親の .h-pill（overflow-y-hidden）だけ 100% へ広げて 28px タブの影の上下切れを防ぐ */
+/* タブ（ブラウザ型）: タブの面は帯の上下に --cue-tab-top / --cue-tab-foot を空けた角丸長方形（上下が同じなら帯の中央 = 戻る/進む・＋と同じ中心線）。
+   タブの箱は帯の下端まで伸ばし、中身は面の中央に置く。ホバーは面だけを ::before で塗り、
+   アクティブなタブだけ箱全体をパネルの色にして上の角だけ丸め、下のパネルと 1 枚につなげる。
+   高さ・余白・間隔は Orca 自身の CSS 変数（--pill-height / --tab-strip-inset / --tab-strip-gap）で揃える */
 [data-tab-group-strip-id] {
-  --pill-height: var(--cue-h-icon);
-  --tab-strip-inset: var(--cue-space-sm);
-  --tab-strip-gap: var(--cue-gap-row);
+  --pill-height: calc(var(--app-header-height) - var(--cue-tab-top));   /* 帯の高さは純正（タブ行 32 / ヘッダー 36） */
+  --tab-strip-inset: 0px;   /* 先頭のタブは帯の左端（中央のパネルの左端）に付ける */
+  --tab-strip-gap: var(--cue-space-xs);   /* アクティブタブの根元カーブ（4）と重ならない間隔 */
 }
 [data-tab-group-strip-id] .h-pill:has(:is(.terminal-tab-strip, [data-pinned-home-slot])) { height: 100% !important; }
-.terminal-tab-strip { border-right-color: transparent !important; align-items: center !important; }
+.terminal-tab-strip { border-right-color: transparent !important; align-items: flex-end !important; }
+.terminal-tab-strip:has([data-tab-strip-slot]) { padding-right: var(--cue-tab-curve) !important; }   /* 末尾タブの根元のカーブが横スクロールの切り取りで欠けないように */
+.terminal-tab-strip > :not([data-tab-strip-slot], .cue-home-tab) { align-self: center; }   /* ＋などの操作は帯の中央のまま */
+.terminal-tab-strip > [data-tab-strip-slot] { align-items: flex-end !important; }
+/* 純正の状態枠は先頭が状態、続く span がエージェントの印。状態だけのタブはそのままにする。 */
+.terminal-tab-strip [data-testid="sortable-tab"] :is([data-testid="tab-agent-activity-indicator"], [data-testid="tab-activity-bell"]) > span[aria-hidden="true"]:nth-child(2) {
+  display: none !important;
+}
 .terminal-tab-strip > div:has(> [data-tab-id]) {
-  width: auto !important; flex: 0 1 220px !important; min-width: 120px !important; max-width: 220px !important;
+  width: auto !important; flex: 0 1 var(--cue-tab-w) !important; min-width: var(--cue-tab-min-w) !important; max-width: var(--cue-tab-w) !important;
 }
 [data-pinned-home-slot] {
-  flex: 0 1 calc(220px + var(--tab-strip-inset)) !important;
-  min-width: calc(120px + var(--tab-strip-inset)) !important;
-  max-width: calc(220px + var(--tab-strip-inset)) !important;
+  flex: 0 1 calc(var(--cue-tab-w) + var(--tab-strip-inset)) !important;
+  min-width: calc(var(--cue-tab-min-w) + var(--tab-strip-inset)) !important;
+  max-width: calc(var(--cue-tab-w) + var(--tab-strip-inset)) !important;
 }
-[data-shell-card] [data-tab-group-strip-id] [data-tab-strip-slot]::after { display: none !important; }
-[data-tab-group-strip-id] [data-tab-id] {
+/* タブの区切り線: 出す条件（自分も右隣もアクティブ・ホバーでないとき）と色は純正のまま。高さだけタブの面の中央に合わせる */
+[data-shell-card] [data-tab-group-strip-id] [data-tab-strip-slot]::after {
+  top: calc((100% - var(--cue-tab-foot) - var(--cue-tab-divider)) / 2) !important; bottom: auto !important; height: var(--cue-tab-divider) !important;
+}
+/* タブの見た目は純正タブと横断タブで共通（横断タブは帯がタイトルバーにあるときも同じ見た目にする） */
+:is([data-tab-group-strip-id] [data-tab-id], .cue-gt-tab) {
   border: 0 !important;
-  border-radius: var(--cue-radius-md);
+  border-radius: var(--cue-radius-md) var(--cue-radius-md) 0 0 !important;
   background: transparent !important;
-  padding-inline: var(--cue-inset) 6px !important;   /* 左の一覧の行と同じ: 面の端から 8 でアイコン */
-  font-size: var(--cue-text-body);                   /* 会話の題名なので一覧の行と同じ 13 */
-  letter-spacing: 0.01em;
+  isolation: isolate;   /* ホバーの面（::before）を中身の下に敷く */
+  padding-inline: 10px 6px !important;   /* タブ共通: 左 10（角丸 8 との余裕）・右 6（閉じるボタンの絵まで 9 で左右対称）。純正の余白は使わない */
+  padding-bottom: var(--cue-tab-foot) !important;
+  gap: var(--cue-space-sm) !important;
+  font-size: var(--cue-text-label);   /* 純正の text-xs と同じ 12 */
   color: var(--cue-fg-muted) !important;
 }
-[data-tab-group-strip-id] [data-tab-id]:hover { background: var(--cue-fill-hover) !important; color: var(--foreground) !important; }
-/* アクティブ = パネルの色 */
-[data-tab-group-strip-id] [data-tab-id][data-active="true"] {
+:is([data-tab-group-strip-id] [data-tab-id], .cue-gt-tab)::before {
+  content: ""; position: absolute; inset: 0 0 var(--cue-tab-foot); z-index: -1; pointer-events: none;
+  border-radius: var(--cue-radius-md); background: transparent; transition: background-color var(--cue-ease);
+}
+:is([data-tab-group-strip-id] [data-tab-id], .cue-gt-tab):is(:hover, :focus-visible) { color: var(--foreground) !important; }
+:is([data-tab-group-strip-id] [data-tab-id], .cue-gt-tab):not([data-active="true"]):hover::before { background: var(--cue-fill-hover); }
+/* アクティブ = パネルの色。影は付けず、下のパネルと継ぎ目なくつなげる */
+:is([data-tab-group-strip-id] [data-tab-id], .cue-gt-tab)[data-active="true"] {
   background: var(--cue-paper) !important;
-  box-shadow: var(--cue-shadow-lift);
+  box-shadow: none !important;
   color: var(--foreground) !important;
   font-weight: 500;
 }
 [data-tab-group-strip-id] [data-tab-id] > span.absolute.bottom-0 { display: none; }   /* 下線のインジケーター → 塗りで示す */
+/* アクティブなタブの根元: 左右の下に外向きのカーブ（パネルの色）を足し、下のパネルへなめらかにつなげる。
+   ホバーの面に使う ::before / ::after をアクティブなタブでは根元に使う（ホームの仮想タブを表示中の元のタブは除く） */
+.cue-home-tab { position: relative; isolation: isolate; }
+:is(.terminal-tab-strip:not(:has(.cue-home-tab)) [data-tab-id][data-active="true"], .cue-gt-strip:not(:has(.cue-home-tab)) .cue-gt-tab[data-active="true"], .cue-home-tab)::before,
+:is(.terminal-tab-strip:not(:has(.cue-home-tab)) [data-tab-id][data-active="true"], .cue-gt-strip:not(:has(.cue-home-tab)) .cue-gt-tab[data-active="true"], .cue-home-tab)::after {
+  content: ""; position: absolute; inset: auto; bottom: 0; z-index: -1; pointer-events: none;
+  width: var(--cue-tab-curve); height: var(--cue-tab-curve); border-radius: 0; box-shadow: none;
+}
+:is(.terminal-tab-strip:not(:has(.cue-home-tab)) [data-tab-id][data-active="true"], .cue-gt-strip:not(:has(.cue-home-tab)) .cue-gt-tab[data-active="true"], .cue-home-tab)::before {
+  left: calc(-1 * var(--cue-tab-curve));
+  background: radial-gradient(circle at 0 0, transparent calc(var(--cue-tab-curve) - 0.5px), var(--cue-paper) var(--cue-tab-curve));
+}
+:is(.terminal-tab-strip:not(:has(.cue-home-tab)) [data-tab-id][data-active="true"], .cue-gt-strip:not(:has(.cue-home-tab)) .cue-gt-tab[data-active="true"], .cue-home-tab)::after {
+  right: calc(-1 * var(--cue-tab-curve));
+  background: radial-gradient(circle at 100% 0, transparent calc(var(--cue-tab-curve) - 0.5px), var(--cue-paper) var(--cue-tab-curve));
+}
+/* 帯の左端に付いた先頭のタブは、左の根元のカーブを描かない（隣の左カラムに食い込むため） */
+:is(.terminal-tab-strip:not(:has(.cue-home-tab)) > [data-tab-strip-slot]:first-child [data-tab-id][data-active="true"],
+    .cue-gt-strip:not(:has(.cue-home-tab)) > .cue-gt-tab[data-active="true"]:first-child,
+    :is(.terminal-tab-strip, .cue-gt-strip, #titlebar-tabs) > .cue-home-tab:first-child)::before { display: none; }
+/* 先頭のタブのホバー面は、帯の左端からタブの間隔（4）だけ離す（左カラムの区切り線に付けない） */
+:is(.terminal-tab-strip > [data-tab-strip-slot]:first-child [data-tab-id]:not([data-active="true"]),
+    .terminal-tab-strip:has(.cue-home-tab) > [data-tab-strip-slot]:first-child [data-tab-id],
+    .cue-gt-strip > .cue-gt-tab:first-child:not([data-active="true"]),
+    .cue-gt-strip:has(> .cue-home-tab) > .cue-gt-tab:first-child)::before { left: var(--cue-tab-curve); }
+/* 横断タブの区切り線: 純正タブと同じ条件・位置・色 */
+.cue-gt-strip > .cue-gt-tab:not(:hover, [data-active="true"]):has(+ .cue-gt-tab:not(:hover, [data-active="true"]))::after {
+  content: ""; position: absolute; pointer-events: none;
+  top: calc((100% - var(--cue-tab-foot) - var(--cue-tab-divider)) / 2); height: var(--cue-tab-divider); width: 1px;
+  right: calc(-0.5 * var(--cue-space-xs) - 0.5px);
+  background-color: var(--tab-strip-divider);
+}
 
 /* サイドバー: 行の高さはアプリが計算しているので変えない。文字と色だけ整える */
 /* プロジェクト名は「見出し」として一段控えめに（worktree の行を主役にする） */
-[data-repo-header-id] .font-semibold { font-size: var(--cue-text-label) !important; font-weight: 600 !important; letter-spacing: 0.02em; color: var(--cue-fg-muted); }
+[data-repo-header-id] .font-semibold { font-size: var(--cue-text-label) !important; font-weight: 600 !important; color: var(--cue-fg-muted); }
 [data-worktree-card-slot="time"] { color: var(--cue-fg-faint) !important; }   /* 時刻は faint */
 
-/* 検索欄はヘッダー直下に 2px の逃げを置き（上辺の影・フォーカス輪の欠け防止）、レールのアイコン（pt 3 + 28px）と中心 17px でそろえる */
-[data-contextual-tour-target="sidebar-navigation"] { padding-top: 2px; }
-nav:has([data-app-rail-item]) > .flex-1.justify-between.pt-2 { padding-top: 3px; }
-
-/* Bots の案内カード・サイドバー: 機能・高さ計算は変えず、面の色・影・時刻トーンだけプロジェクト側と揃える */
-[data-bot-sidebar-list] .rounded-\[10px\] {
-  padding: var(--cue-inset) var(--cue-edge) !important; border-radius: var(--cue-radius-lg) !important;
-  --bots-onboarding-card: var(--cue-paper); box-shadow: var(--cue-shadow-line) !important;
+/* 検索欄はヘッダー直下に 2 の逃げを置き（上辺の影・フォーカス輪の欠け防止）、左端のレールのアイコン（28）と中心をそろえる */
+[data-contextual-tour-target="sidebar-navigation"] {
+  padding: var(--cue-space-2xs) var(--cue-side-gutter) 0 !important;   /* 純正の px-2 pt-2 pb-1 を置き換え */
+  gap: var(--cue-side-row-gap) !important;
 }
+/* セクション見出し（プロジェクト / Bots）: 純正の h-8 px-2 を置き換え。ナビとの間は 8 空ける */
+[data-sidebar-section-header] {
+  height: var(--cue-side-row) !important; padding-inline: var(--cue-side-gutter) !important;
+  margin-top: var(--cue-space-sm);
+}
+nav:has([data-app-rail-item]) > .flex-1.justify-between.pt-2 { padding-top: calc(var(--cue-space-2xs) + (var(--cue-side-row) - var(--cue-h-icon)) / 2); }
+
+/* Bots の案内カード・サイドバー: 機能・高さ計算は変えず、面の色・影・文字色・時刻トーンをプロジェクト側と揃える */
+[data-bot-sidebar-list] .rounded-\[10px\] {
+  padding: var(--cue-space-sm) var(--cue-space-md) !important; border-radius: var(--cue-radius-lg) !important;
+  --bots-onboarding-card: var(--cue-paper) !important; background: var(--cue-paper) !important; box-shadow: var(--cue-shadow-line) !important;
+}
+[data-bot-sidebar-chat] {
+  color: var(--cue-fg-soft) !important;
+  transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease);
+}
+[data-bot-sidebar-chat] > span.truncate { color: inherit !important; }
+[data-bot-sidebar-chat]:hover { color: var(--foreground) !important; }
 [data-bot-sidebar-chat]:is([aria-current="page"], [aria-current="true"]) {
   background: var(--cue-paper) !important;
-  box-shadow: var(--cue-shadow-line);
+  box-shadow: var(--cue-shadow-selected);
   color: var(--foreground) !important;
 }
 [data-sidebar-bots-split] .tabular-nums.text-muted-foreground { color: var(--cue-fg-faint) !important; }
@@ -155,16 +261,40 @@ nav:has([data-app-rail-item]) > .flex-1.justify-between.pt-2 { padding-top: 3px;
   background: var(--cue-paper) !important;
   box-shadow: var(--cue-shadow-line);
 }
-/* 左カラムのアイコンの列: 面の端 54（カラムの端から 12）、アイコンの中心 69、文字 84 の線に乗せる。
-   検索欄は面の端を 2 だけ左へ広げ（右端はそのまま）、中の虫眼鏡と文字がこの線に乗る */
-[data-contextual-tour-target="sidebar-navigation"] button:has(> .lucide-search) { margin-left: -2px; width: calc(100% + 2px) !important; }
-/* 検索欄はパネルの色 */
-[data-contextual-tour-target="sidebar-navigation"] button:has(> .lucide-search), [data-sidebar-content-shell] .rounded-md.bg-worktree-sidebar-foreground\/5 {
-  background: var(--cue-paper) !important;
-  box-shadow: var(--cue-shadow-line);
+/* 左カラムのグリッドは冒頭の --cue-side-* で決める。面の線はすべて内側に引き、見た目の端を面の線に一致させる */
+/* プロジェクトの見出し行: 純正は左 10（インライン）+ バッジ 16 + 間 6。左と間をグリッドに合わせる */
+[data-repo-header-id] { height: var(--cue-side-row) !important; padding-inline: var(--cue-side-pad) !important; }   /* 純正の h-7・左 10（インライン）・pr-2 を置き換え */
+/* プロジェクトの間: 見出しの行は仮想リストが固定の高さで並べるため、純正の pt-1（4）より増やすと次の行に重なる。
+   見出し側は純正のまま、残りの「まとまりの間」は高さを実測するワークツリー側の下に足す（下の .cue-flat-wt） */
+/* スクロールで上端に固定されたプロジェクト／ホスト見出し:
+   上端・左右ガターの隙間を地色で完全に覆い、下端に短いフェードを敷いて通過する行が自然に潜り込むようにする */
+[data-worktree-sticky-header-active]::before {
+  content: ""; position: absolute;
+  top: calc(-1 * var(--cue-space-sm));
+  left: calc(-1 * var(--cue-side-gutter));
+  right: calc(-1 * var(--cue-side-gutter));
+  bottom: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--cue-desk);
 }
-/* master の行の印: 中心をアイコンの列（69）に乗せ、文字は 84 のまま（幅 14 + 前後 4.5 / 5.5 で元の 20 + 4 と同じ幅） */
-[data-worktree-card-parent-content] > [data-worktree-card-status-slot] { width: 14px !important; margin-left: 4.5px; margin-right: 5.5px !important; }
+[data-worktree-sticky-header-active]:not(.z-30)::after {
+  content: ""; position: absolute;
+  top: 100%;
+  left: calc(-1 * var(--cue-side-gutter));
+  right: calc(-1 * var(--cue-side-gutter));
+  height: 10px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--cue-desk) 0%, color-mix(in srgb, var(--cue-desk) 55%, transparent) 50%, transparent 100%);
+}
+[data-repo-header-id] > div:first-child { gap: var(--cue-side-gap) !important; }
+/* 検索欄はパネルの色。線は選択中の会話行と同じく内側に引く */
+[data-sidebar-content-shell] .rounded-md.bg-worktree-sidebar-foreground\/5 {
+  background: var(--cue-paper) !important;
+  box-shadow: var(--cue-shadow-selected);
+}
+/* master の行の印: アイコン枠（16）に置き、文字を文字の線へ（枠 16 + 間 8 = 純正の w-5 + mr-1 と同じ 24） */
+[data-worktree-card-parent-content] > [data-worktree-card-status-slot] { width: var(--cue-side-icon) !important; margin-left: 0; margin-right: var(--cue-side-gap) !important; }
 
 /* ---------- 1. チャットの文字 ---------- */
 /* 文字の大きさと行の高さは Orca の設定（既定 13 / 20）に任せる。
@@ -172,14 +302,12 @@ nav:has([data-app-rail-item]) > .flex-1.justify-between.pt-2 { padding-top: 3px;
    吹き出し・入力欄（24）と行の高さがずれるうえ、設定画面の文字サイズも効かなくなる */
 .native-chat-appearance {
   --chat-font-family: var(--cue-font) !important;
-  --chat-content-max-width: 46rem !important;
-  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, "Noto Sans JP", "Yu Gothic UI", monospace;
   --chat-canvas: var(--cue-paper) !important;   /* チャットの地 = パネルの色 */
 }
 
 /* ---------- 2. 回答本文 ---------- */
 .native-chat-markdown {
-  letter-spacing: 0.02em;
+  letter-spacing: var(--cue-tracking-read);
   line-break: strict;
   text-wrap: pretty;
 }
@@ -187,8 +315,7 @@ nav:has([data-app-rail-item]) > .flex-1.justify-between.pt-2 { padding-top: 3px;
 .native-chat-markdown > :last-child { margin-bottom: 0 !important; }
 .native-chat-markdown p { margin-block: 0.9em; }
 .native-chat-markdown :is(h1, h2, h3, h4) {
-  letter-spacing: 0.01em;
-  line-height: 1.45;
+  line-height: 1.5;
   font-weight: 600;
   color: var(--chat-foreground-strong);
 }
@@ -225,7 +352,6 @@ nav:has([data-app-rail-item]) > .flex-1.justify-between.pt-2 { padding-top: 3px;
   border-radius: var(--cue-radius-lg) !important;
   border-color: var(--chat-code-border) !important;
 }
-.native-chat-markdown table { font-size: 0.93em !important; }
 .native-chat-markdown :is(th, td) { padding: 0.5em 0.85em !important; border-color: var(--chat-code-border) !important; }
 .native-chat-markdown tr > :first-child { border-left: 0 !important; }
 .native-chat-markdown tr > :last-child { border-right: 0 !important; }
@@ -240,12 +366,11 @@ nav:has([data-app-rail-item]) > .flex-1.justify-between.pt-2 { padding-top: 3px;
 .native-chat-markdown .group\/code > div:first-child {
   height: var(--cue-h-btn-lg);
   font-size: var(--cue-text-label);
-  letter-spacing: 0.02em;
   color: var(--chat-foreground-faint);
 }
 .native-chat-markdown .group\/code pre {
   line-height: 1.65 !important;
-  padding: var(--cue-gap-row) var(--cue-space-lg) 14px !important;
+  padding: var(--cue-space-2xs) var(--cue-space-lg) var(--cue-space-md) !important;   /* 上は見出しの帯に続くので詰める */
   letter-spacing: 0;
 }
 
@@ -256,7 +381,7 @@ nav:has([data-app-rail-item]) > .flex-1.justify-between.pt-2 { padding-top: 3px;
   border-radius: var(--cue-radius-xl) !important;   /* パネルと同じ 14 */
   padding: var(--cue-space-md) var(--cue-space-lg) !important;
   line-height: var(--chat-line-height);
-  letter-spacing: 0.02em;
+  letter-spacing: var(--cue-tracking-read);
 }
 
 /* ---------- 4. ターンの経過表示（「9s で完了」）: 線をやめて控えめに ---------- */
@@ -269,11 +394,13 @@ nav:has([data-app-rail-item]) > .flex-1.justify-between.pt-2 { padding-top: 3px;
 /* ---------- 5. 入力欄 ---------- */
 .native-chat-composer-card {
   border-radius: var(--cue-radius-xl) !important;   /* 浮く面の中でいちばん大きい 14（パネルと同じ） */
-  /* 本文の文字の線（段の端から 6）に入力欄の文字をそろえ、枠はそこから 16 外へ張り出す。
-     中の入力欄は自前で左に 10（枠線 1 込み）持っているので、枠の内側の余白は 16 − 10 = 6 */
+  /* 入力欄の文字を本文の文字の線（段の端）にそろえ、面はそこから composer-edge 外へ張り出す。
+     純正の枠線（1）は消して線は影だけで描き、余白は「カード sm ＋ エディタ sm = composer-edge」で組む。
+     下の段（モデル・送信ボタン）はカードの sm だけ内側に置き、ボタン自身の余白で絵を文字の線へ寄せる */
   margin-inline: var(--cue-composer-overhang) !important;
-  padding: var(--cue-edge) 15px var(--cue-edge) var(--cue-space-sm) !important;
-  --chat-composer-border: transparent;   /* 線は影だけで描く */
+  border-width: 0 !important;
+  --chat-composer-border: transparent;
+  padding: var(--cue-space-md) var(--cue-space-sm) !important;
   box-shadow: var(--cue-shadow-lift-soft) !important;
 }
 /* 入力欄の上下の余白: 上は本文から自然に溶けるように、下は情報行の上下を均等に */
@@ -309,7 +436,7 @@ button[data-native-chat-jump-latest]:hover {
 /* 入力欄の下の情報行（接続先・フォルダ）: カードから少し離し、本文の書き出し位置にそろえる */
 .native-chat-composer-gutter .\@container.text-chat-foreground-faint {
   margin-top: var(--cue-footer-gap) !important;
-  padding-inline: var(--cue-chat-inset) !important;
+  padding-inline: 0 !important;
   min-height: var(--cue-footer-height);
 
   & .font-mono { font-family: inherit !important; }
@@ -320,21 +447,21 @@ button[data-native-chat-jump-latest]:hover {
 .native-chat-composer-card .group\/toolbar { min-height: var(--cue-h-icon); }
 .native-chat-composer-card [data-native-chat-prompt-editor] {
   line-height: var(--chat-line-height);
-  letter-spacing: 0.02em;
-  padding-top: var(--cue-space-xs) !important;
-  min-height: 52px;
+  letter-spacing: var(--cue-tracking-read);
+  padding: var(--cue-space-xs) calc(var(--cue-composer-edge) - var(--cue-space-sm)) !important;
+  min-height: calc(2lh + 2 * var(--cue-space-xs));   /* 2 行と上下の余白から */
 }
 
 /* ---------- 5-2. 入力欄と入れ替わるカード（許可確認・質問） ----------
    入力欄の代わりに出るので、入力欄のカードと同じ位置・形にする:
-   左右は本文の段から 10 外（5. と同じ張り出し）、下端は入力欄のカードの下端（下余白 10 ＋ 情報行 8 + 22 = 40）、
+   左右は 5. と同じ張り出し、下端は入力欄のカードの下端（composer-bottom ＋ footer-gap ＋ footer-height）、
    角丸 14・線なし・lift-soft の影・入力欄の地の色。
    許可確認カードは単独表示（.rounded-lg のもの）だけ。ワーカー一覧に入ったカードとサブエージェントのシートの中は Orca のまま */
 @scope ([data-native-chat-root]) to ([data-native-chat-subagent-sheet], [data-native-chat-worker-approvals]) {
   :is(div:has(> div > [data-native-chat-approval-card][data-native-chat-dock-clip].rounded-lg), [data-native-chat-question-card] > div) {
     max-width: calc(var(--chat-content-max-width) + 2 * var(--cue-composer-edge)) !important;
     margin-inline: auto !important;
-    padding: 6px var(--cue-composer-edge) calc(var(--cue-composer-bottom) + var(--cue-footer-gap) + var(--cue-footer-height)) !important;   /* 上は 5. の入力欄と同じ 6 */
+    padding: var(--cue-space-sm) var(--cue-composer-edge) calc(var(--cue-composer-bottom) + var(--cue-footer-gap) + var(--cue-footer-height)) !important;   /* 上は 5. の入力欄の上余白と同じ */
     scrollbar-gutter: auto !important;   /* 左右にスクロールバー分の幅を取らない（入力欄と同じ幅にする） */
   }
   div:has(> [data-native-chat-approval-card][data-native-chat-dock-clip].rounded-lg) {
@@ -350,40 +477,42 @@ button[data-native-chat-jump-latest]:hover {
     background: var(--chat-composer-surface) !important;
     box-shadow: var(--cue-shadow-lift-soft) !important;
   }
-  /* 許可確認カードの小さい版（ツールの許可）: 上下左右の余白を入力欄と同じ 12 / 16 に。
-     下の入力行は枠いっぱいに線を引き、文字は見出しの文字の線（左余白 16 ＋ アイコン分 20）にそろえる */
-  [data-native-chat-approval-card][data-native-chat-dock-clip].rounded-lg.gap-1\.5 { padding: var(--cue-edge) var(--cue-space-lg) !important; gap: var(--cue-inset) !important; }
+  /* 許可確認カードの小さい版（ツールの許可）: 上下 md・左右 lg。
+     下の入力行はカードの余白を打ち消して枠いっぱいに広げ、文字は見出しの文字の線（左余白 lg ＋ アイコン h-mini）にそろえる */
+  [data-native-chat-approval-card][data-native-chat-dock-clip].rounded-lg.gap-1\.5 { padding: var(--cue-space-md) var(--cue-space-lg) !important; gap: var(--cue-space-sm) !important; }
   [data-native-chat-approval-card][data-native-chat-dock-clip].rounded-lg.gap-1\.5 > [data-native-chat-approval-actions] {
-    margin: 4px -16px -12px !important;
-    padding: var(--cue-inset) var(--cue-edge) var(--cue-inset) 36px !important;
+    margin: var(--cue-space-xs) calc(-1 * var(--cue-space-lg)) calc(-1 * var(--cue-space-md)) !important;
+    padding: var(--cue-space-sm) var(--cue-space-md) var(--cue-space-sm) calc(var(--cue-space-lg) + var(--cue-h-mini)) !important;
   }
   /* コマンド: コードの地に載せる。行数の省略（line-clamp）がはみ出さないよう、余白は透明な枠線で取る */
   [data-native-chat-approval-card] [data-native-chat-approval-detail],
   [data-native-chat-approval-card] [data-native-chat-approval-detail] + .font-mono {
     border: solid transparent;
-    border-width: 6px 10px;
+    border-width: var(--cue-space-sm) var(--cue-space-md);
     border-radius: var(--cue-radius-md);
     background: var(--chat-code-surface);
   }
-  /* 「詳細」: ボタンの内側の余白ぶん左へ戻し、文字を本文の線にそろえる */
-  [data-native-chat-approval-card] button[aria-expanded].px-1\.5 { margin-left: -6px; }
+  /* 「詳細」: 純正の px-1.5 を sm に置き換え、同じだけ左へ戻して文字を本文の線にそろえる */
+  [data-native-chat-approval-card] button[aria-expanded].px-1\.5 { padding-inline: var(--cue-space-sm) !important; margin-left: calc(-1 * var(--cue-space-sm)); }
 }
 
 /* =====================================================================
    v4「背景とパネル」— 左右のパネル・タブ列・ステータスバーを 1 枚の背景にそろえ、
-   中央のチャットだけを角丸のパネルとして浮かせる。区切りは線でなく面で。
+   中央の範囲（会話・ターミナル・設定など）だけをパネルの色にする。区切りは線でなく面で。
    「選択中のもの = パネルの色」で統一（アクティブなタブ、選択中の worktree、検索欄）。
    ===================================================================== */
 /* 外枠の余白は各ペインで取る。右パネルの負のマージンも同じ変数に追従する。 */
 .app-shell-frame[data-shell-card] {
   --shell-card-inset: 0px;
   --shell-card-radius: 0px;
-  --shell-frame: var(--cue-desk);
 }
 [data-shell-card] [data-workspace-shell-content] { border: 0 !important; }
 [data-shell-card] [data-workspace-shell-content]::before { background: transparent !important; }
 [data-shell-card] [data-workspace-shell-content]::after { border: 0 !important; }
 [data-shell-card] .tab-group-canvas { background: var(--cue-desk) !important; }
+/* ペインの透明な枠線（1）: 純正は左右下だけ負のマージンで打ち消し、上はタブ列の下線と重ねている。
+   CUE はタブ列の下線を消したので、上も同じく打ち消す（残すとパネルの上に背景色の 1 行が出て、左カラムより 1 下がる） */
+[data-flush-edges] :is(.pane-card, .terminal-pane-root:not([data-pane-zoomed])) { margin-top: -1px; }
 /* 固定レールの区切りは Orca が必要なときだけ生成する ::after。
    上下の余白だけを外し、隣のリストの両端にそろえる。浮動レールの枠線は変更しない。 */
 [data-app-left-column] nav:not([data-paints-over-native-views]):has([data-app-rail-item])::after {
@@ -393,64 +522,50 @@ button[data-native-chat-jump-latest]:hover {
 /* カラムの区切り: 右パネルの境目と同じ 1 本の縦線を、左カラム｜中央にも引く（どれもカラムの間の真ん中）。
    左カラム｜中央の線は、左サイドバー側（表示中の本体と、タイトルバーの左の箱）の右端に引く。サイドバーを畳むと（aria-hidden / .titlebar-left-floating）線も消える。
    祖先に :has() を掛けると、どこが変わってもアプリ全体を照合し直すことになるため使わない */
-.workspace-sidebar-seam { background: var(--cue-desk) !important; }
 [data-sidebar-content-shell]:not([aria-hidden="true"]),
 .titlebar-left:not(.titlebar-left-floating) { border-right: 1px solid var(--sidebar-border) !important; }
-/* タイトルバー・上のタブ: タブ列をタイトルバー全体に広げ、
-   ロゴ・戻る/進む・タブ・＋・コマンド・ウィンドウ操作をすべて同じ中心線（21.5）に揃える */
+/* タイトルバー・上のタブ: 高さは純正（ウィンドウ操作ボタンと揃える）のまま、下線と背景だけ 1 枚の面にする */
 [data-tab-group-strip-id] {
-  height: var(--app-header-height) !important; padding-top: 0 !important;
   border-bottom: 0 !important; background: var(--cue-desk) !important;
 }
-/* .titlebar だけは本体で高さが固定されている */
 .titlebar {
-  height: var(--app-header-height); min-height: var(--app-header-height);
+  border-bottom: 0 !important;
   background: var(--cue-desk) !important;
 }
 .right-sidebar-header-inset, .right-sidebar-header-side-inset { border-bottom: 0 !important; }
-.titlebar-left { box-shadow: none !important; }
 [data-tab-group-body-id] { background: var(--cue-desk) !important; }
-/* バーがあるときは全幅で独立した帯を確保する。非表示時だけ各パネルの下端を空ける。 */
-.app-shell-frame[data-shell-card]:not([data-shell-card-no-status-bar]) { --cue-panel-bottom: 0px; }
 [data-orca-status-bar] {
   border-top: 0 !important; background: var(--cue-desk) !important;
+  box-shadow: inset 0 1px 0 var(--sidebar-border);   /* パネルとの境目。左右カラムの区切りと同じ線。枠線にすると中身が 0.5px ずれるので影で引く */
   height: var(--cue-status-height) !important; min-height: var(--cue-status-height) !important;
   padding-left: var(--cue-space-md) !important;
-  letter-spacing: 0.01em;
   color: var(--cue-fg-muted);
 }
 /* 偶数高さのバー・ボタン内で奇数 px のアイコンが 0.5px ずれるのを防ぐ */
 [data-orca-status-bar] [data-usage-refresh] > svg,
-[data-usage-note-info] > svg { width: 12px; height: 12px; }
-nav:has([data-app-rail-item]) { padding-bottom: calc(var(--cue-space-xs) + var(--cue-panel-bottom)) !important; }
+[data-usage-note-info] > svg { width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); }
+nav:has([data-app-rail-item]) { padding-bottom: var(--cue-space-xs) !important; }
 [data-app-rail-item] > svg,
 [data-app-rail-item] > span > svg.lucide-bell { width: var(--cue-glyph); height: var(--cue-glyph); }
-[data-sidebar-content-shell] { padding-bottom: var(--cue-panel-bottom); }
 
-/* パネル: チャットを角丸の白い面として背景から浮かせる */
-[data-retained-pane-host] { background: var(--cue-desk) !important; }   /* 会話・ターミナルとも、ペインの周りは背景 */
-[data-native-chat-root] {
-  margin-left: var(--cue-panel-side);
-  width: calc(100% - 2 * var(--cue-panel-side)) !important;
-  height: calc(100% - var(--cue-panel-bottom)) !important;
-  border-radius: var(--cue-radius-xl);
-  overflow: hidden;
-  background: var(--cue-paper) !important;
-  box-shadow: none;                 /* 影は付けない（入力欄の浮き感と干渉するため）。背景との差は色だけで出す */
-}
+/* パネル: 会話の面はパネルの色。ペインの周りは背景 */
+[data-retained-pane-host] { background: var(--cue-desk) !important; }
+[data-native-chat-root] { background: var(--cue-paper) !important; }
 /* 左カラムで開いている会話タブを切り替えた際、Orca の .pane-focus-rim-flash がチャットパネル全体に青い枠を点灯させるのを抑える */
 [data-structured-agent-session-overlay-tab-id].pane-focus-rim-flash::before,
 [data-structured-agent-session-overlay-tab-id] .pane-focus-rim-flash::before,
 [data-native-chat-root].pane-focus-rim-flash::before,
 [data-native-chat-root] .pane-focus-rim-flash::before { display: none !important; }
 
-/* 右上の操作。アイコンの中心は上下左右で同じ計算とし、ボタン数で外側の余白を変えない。 */
+/* 右上の操作。絵の端をパネルの上端・右端から md に置く（ボタン数で外側の余白を変えない）。
+   余白はボタンの内側の余白（(action − glyph-sm) / 2）を差し引いた値 */
 [data-native-chat-root] .pane-title-bar[data-chromeless] {
+  --cue-title-pad: calc(var(--cue-space-md) - (var(--cue-action) - var(--cue-glyph-sm)) / 2);
   height: auto !important;
-  padding: var(--cue-space-sm) var(--cue-space-sm) 0 var(--cue-space-md) !important;
+  padding: var(--cue-title-pad) var(--cue-title-pad) 0 var(--cue-space-md) !important;
   align-items: flex-start;
   & .pane-title-actions {
-    gap: var(--cue-gap-row);
+    gap: var(--cue-space-2xs);
     border-radius: var(--cue-radius-md);
     background: color-mix(in srgb, var(--cue-paper) 90%, transparent);
     & > button {
@@ -468,7 +583,7 @@ nav:has([data-app-rail-item]) { padding-bottom: calc(var(--cue-space-xs) + var(-
 
 /* タブ列右端の「コマンド」: タブと同じチップの形に */
 button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Quick Command"], [aria-label="Add quick command"]) {
-  height: var(--cue-h-icon) !important; border-radius: var(--cue-radius-md) !important; padding-inline: var(--cue-inset) var(--cue-space-md) !important; gap: var(--cue-space-sm) !important;
+  height: var(--cue-h-icon) !important; border-radius: var(--cue-radius-md) !important; padding-inline: var(--cue-space-sm) var(--cue-space-md) !important; gap: var(--cue-space-sm) !important;
   color: var(--cue-fg-muted) !important;
 }
 
@@ -476,15 +591,10 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
 /* アプリ全体の下地を背景に（透けている所はすべて背景になる） */
 .app-layout { background: var(--cue-desk) !important; }
 
-/* ホーム（タブ 0 件・ワークスペース未選択のときの Landing）: 会話画面と同じ形に。
-   周りは背景色、中央は角丸 14px のパネル（左右は 6px）。ボタンは丸く薄い影、キー表示は枠線なし */
+/* ホーム（タブ 0 件・ワークスペース未選択のときの Landing）: 会話画面と同じパネルの色に。
+   ボタンは丸く薄い影、キー表示は枠線なし */
 .absolute.inset-0.bg-background:has(> .max-w-lg > .flex-col > .size-20) {
-  background: var(--cue-desk) !important;
-  &::before {
-    content: ""; position: absolute; inset: 0 var(--cue-panel-side) var(--cue-panel-bottom); border-radius: var(--cue-radius-xl);
-    background: var(--cue-paper); pointer-events: none;
-  }
-  & > .max-w-lg { position: relative; }
+  background: var(--cue-paper) !important;
   & .size-20.rounded-2xl {
     border-color: transparent !important;
     box-shadow: 0 2px 8px -3px rgb(0 0 0 / 0.35) !important;
@@ -506,16 +616,9 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
   }
 }
 
-/* タスク（Issue / PR）と自動化: ページ本体をパネルに */
+/* タスク（Issue / PR）と自動化: ページ本体をパネルの色に */
 .app-layout [data-task-page],
 .app-layout main:has([data-automations-page-title], [data-automations-page-search]) {
-  height: calc(100% - var(--cue-panel-bottom)) !important;
-  flex: 1 1 auto;
-  min-height: 0;
-  box-sizing: border-box;
-  margin: 0 var(--cue-panel-side) var(--cue-panel-bottom);
-  border-radius: var(--cue-radius-xl);
-  overflow: hidden;
   background: var(--cue-paper) !important;
 }
 
@@ -524,28 +627,12 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
 .settings-view-shell > aside { background: var(--cue-desk) !important; border-right-color: transparent !important; }
 .settings-view-shell > aside > div:first-child { border-bottom-color: transparent !important; }
 .settings-view-shell > aside .border-b, .settings-view-shell > aside .border-t { border-color: transparent !important; }
-.settings-view-shell > div {
-  --shell-card-inset: var(--cue-panel-bottom);
-  --shell-card-radius: var(--cue-radius-xl);
-  margin: 0 var(--cue-panel-side) var(--cue-panel-bottom) 0;
-  border: 0 !important;
-  border-radius: var(--cue-radius-xl);
-  overflow: hidden;
-  background: var(--cue-paper) !important;
-}
+.settings-view-shell > div { background: var(--cue-paper) !important; }
 [data-settings-group-card] { border-color: var(--cue-hair) !important; box-shadow: none !important; background: transparent !important; }
-[data-settings-section] h2, [data-settings-group] > h3 { letter-spacing: 0.02em; }
-
-/* ターミナル: パネルとして角丸に（中身の配色は端末テーマのまま） */
-[data-terminal-tab-id] {
-  inset: 0 var(--cue-panel-side) var(--cue-panel-bottom) !important;
-  border-radius: var(--cue-radius-xl);
-  overflow: hidden;
-}
 
 /* 右パネル（セッション履歴など）: 小さい文字を一段大きく、行間をゆったり */
-[data-right-sidebar-panel=""]:not([data-plugin-panel-surface]) { font-size: var(--cue-text-body); letter-spacing: 0.01em; }
-[data-right-sidebar-panel=""]:not([data-plugin-panel-surface]) .text-xs { font-size: var(--cue-text-label) !important; line-height: 1.55 !important; }
+[data-right-sidebar-panel=""]:not([data-plugin-panel-surface]) { font-size: var(--cue-text-body); }
+[data-right-sidebar-panel=""]:not([data-plugin-panel-surface]) .text-xs { line-height: var(--cue-line-label) !important; }
 
 /* ---------- 右パネル: 左サイドバーと同じルールに ---------- */
 /* 区切り線はなし。行の高さは仮想スクロールが管理しているので変えない（線は透明にするだけ） */
@@ -562,7 +649,7 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
   width: var(--cue-h-btn-lg) !important;
 }
 .right-sidebar-activity-strip button[data-activity-item-id] {
-  height: var(--cue-h-icon) !important; margin-right: var(--cue-gap-row);
+  height: var(--cue-h-icon) !important; margin-right: var(--cue-space-2xs);
   border-radius: var(--cue-radius-md);
   transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease);
 }
@@ -578,7 +665,7 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
   & [role="radiogroup"] {
     border-color: transparent !important; box-shadow: none !important;
     background: var(--cue-fill-hover) !important;
-    padding: var(--cue-gap-row); height: var(--cue-h-row) !important; border-radius: var(--cue-radius-md) !important;
+    padding: var(--cue-space-2xs); height: var(--cue-h-row) !important; border-radius: var(--cue-radius-md) !important;
   }
   & [role="radiogroup"] > button {
     border-radius: var(--cue-radius-sm) !important; border: 0 !important; background: transparent !important;
@@ -612,7 +699,7 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
 
   /* セッションの行: 線の代わりに、角丸のホバー面 */
   & .ai-vault-session-row > div {
-    margin-inline: var(--cue-space-sm); width: calc(100% - 12px) !important;
+    margin-inline: var(--cue-space-sm); width: calc(100% - 2 * var(--cue-space-sm)) !important;
     border-radius: var(--cue-radius-md);
     transition: background-color var(--cue-ease);
   }
@@ -656,13 +743,12 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
 .group\/tool-line > span.truncate,
 .group\/reasoning > span.truncate {
   font-size: var(--cue-text-body) !important;
-  letter-spacing: 0.01em;
 }
 .group\/tool-line > span.truncate { color: var(--chat-foreground-faint) !important; }
 .group\/tool-line:hover > span.truncate { color: var(--chat-foreground) !important; }
 /* 行にマウスを乗せたら、押せることが分かる薄い面 */
 [data-native-chat-tool-run-state], .group\/tool-line, .group\/reasoning {
-  margin-inline: -6px; padding-inline: var(--cue-space-sm) !important; width: calc(100% + 12px);
+  margin-inline: calc(-1 * var(--cue-chat-inset)); padding-inline: var(--cue-chat-inset) !important; width: calc(100% + 2 * var(--cue-chat-inset));   /* 面だけ外へ、文字は本文の線のまま */
   border-radius: var(--cue-radius-md) !important;
   transition: background-color var(--cue-ease);
 }
@@ -674,7 +760,7 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
 [data-native-chat-tool-run-row] pre[data-native-chat-code-content] {
   border-radius: var(--cue-radius-lg) !important;
   border-color: var(--cue-hair) !important;
-  padding: var(--cue-inset) var(--cue-edge) !important;
+  padding: var(--cue-space-sm) var(--cue-space-md) !important;
   font-size: var(--cue-text-label) !important;
   line-height: 1.6 !important;
 }
@@ -695,7 +781,7 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
 }
 
 /* 左端のアイコン列: 選択中をパネルのチップに */
-button[data-app-rail-item] { border-radius: var(--cue-radius-md) !important; transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease); }
+button[data-app-rail-item] { transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease); }
 button[data-app-rail-item]:is([aria-current="page"], [aria-pressed="true"]) {
   background: var(--cue-paper) !important;
   box-shadow: var(--cue-shadow-line);
@@ -740,9 +826,6 @@ button[data-app-rail-item]:is([aria-current="page"], [aria-pressed="true"]) {
 [data-task-list-scroll] > .sticky.top-0 > span::before { background: var(--cue-paper) !important; }
 
 /* 右下のフローティングワークスペースのボタン: 影を弱め、パネルのボタンに */
-/* 浮いているワークスペースのボタン: 位置は Orca が「窓の右から 24px」で決めるので、
-   本文のスクロールバーと重ならないよう、見た目だけ少し内側へ寄せる（ドラッグの動きはそのまま） */
-span[data-floating-terminal-toggle] { transform: translateX(-12px); }
 button[data-floating-terminal-toggle] {
   background: var(--cue-paper) !important;
   border-radius: var(--cue-radius-lg) !important;
@@ -754,21 +837,22 @@ button[data-floating-terminal-toggle]:hover { color: var(--foreground) !importan
 /* ---------- 左の一覧: ChatGPT / Claude の会話一覧のように ----------
    階層は プロジェクト（PC）＞ ワークツリー（master）＞ 会話。ワークツリーのカードの枠はなくし、平らな一覧にする */
 
-/* 一覧の幅: 「プロジェクト」見出しと同じ箱（右は内側 8px）。スクロールバー用に常に空ける幅はなくす */
-.worktree-sidebar-scrollbar.flex-col { padding-right: 0 !important; scrollbar-gutter: auto !important; overflow-x: hidden !important; }
-.worktree-sidebar-scrollbar.h-full { padding-right: var(--cue-inset) !important; scrollbar-gutter: auto !important; }
+/* 一覧の内側: 左右とも溝（純正の pl-1 を置き換え）。中身の端 = 面の線。スクロールバー用に常に空ける幅はなくす */
+.worktree-sidebar-scrollbar.flex-col { overflow-x: hidden !important; }
+.worktree-sidebar-scrollbar.h-full { padding: 0 var(--cue-side-gutter) var(--cue-space-sm) !important; scrollbar-gutter: auto !important; }   /* 純正の pl-1 pt-px を置き換え（上パディング 0 で sticky 見出しとの隙間をなくす） */
 .bot-sidebar-scrollbar { scrollbar-gutter: auto !important; overflow-x: hidden !important; }
+[data-bot-sidebar-list] { padding-inline: var(--cue-side-gutter) !important; }
 
-/* ワークツリーのカード: 枠・背景・影を外す（選択中も同じ）。幅は一覧いっぱい */
+/* ワークツリーのカード: 枠・背景・影を外す（選択中も同じ）。面 = 一覧の内側 = 面の線、中身はアイコン枠から */
 [data-worktree-card-surface],
 [data-worktree-card-surface][data-worktree-card-active] {
   background: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;
-  margin-inline: 0 !important;
+  margin: 0 !important;
   width: auto !important;
-  padding-left: var(--cue-space-sm) !important;
-  padding-right: 0 !important;
+  border-width: 0 !important;   /* 透明な枠の 1px も持たない（行の端の線が切れないように） */
+  padding: 0 0 0 var(--cue-side-pad) !important;   /* 純正の py-1.5 / pt-1.25 pb-1.5 / pr-2 を置き換え */
 }
 /* ワークツリー名（master など）: 小さな見出し */
 [data-worktree-card-surface] [data-worktree-title-inline-rename] {
@@ -778,29 +862,29 @@ button[data-floating-terminal-toggle]:hover { color: var(--foreground) !importan
   overflow: visible !important; text-overflow: clip !important;
 }
 
-/* 会話の一覧: master の名前の下に並べる */
-[data-worktree-card-surface] [role="tree"][data-compact-agent-list] { margin-left: -4px !important; margin-right: 0 !important; }
-.compact-agent-expansion-content { gap: var(--cue-gap-row) !important; padding-top: var(--cue-gap-row) !important; padding-bottom: var(--cue-space-xs); }
-.compact-agent-expansion-content > div.ms-2 { margin-inline-start: 0 !important; }
-.compact-agent-summary-panel { min-height: 0 !important; }
-/* タブ 0〜1 件のときも、2 件以上のときと同じ位置に揃える。
-   2 件以上：見出しパネル（四方 2px）+ 展開領域（上 2px・下 4px）で、行の ms-2 は消している → 上 4px・左右 2px・下 6px
-   1 件（行だけの Orca の一覧）と 0 件（自前の一覧）はその包みが無く、ms-2（8px）が残るので、同じ余白を直接付ける */
-[data-worktree-card-surface] [data-compact-agent-list]:not(:has(> .compact-agent-summary-panel)),
-.cue-hist-own { padding: var(--cue-space-xs) var(--cue-gap-row) var(--cue-space-sm) !important; gap: var(--cue-gap-row) !important; }
-[data-compact-agent-list]:not(:has(> .compact-agent-summary-panel)) > div.ms-2,
-.cue-hist-own > div.ms-2 { margin-inline-start: 0 !important; }
+/* 会話の一覧: 純正の余白（見出しパネルの四方 2・展開領域の上下・行の ms-2）はすべて 0 にし、行間だけを持つ。
+   行の面はカードの左右端（面の線）。0 件（自前の一覧）・1 件（包みなし）・2 件以上（見出しパネルあり）で同じ形になる */
+[data-worktree-card-surface] [role="tree"][data-compact-agent-list],
+.cue-hist-own {
+  margin: 0 0 0 calc(-1 * var(--cue-side-pad)) !important;
+  width: auto !important;
+  padding: 0 !important;
+  gap: var(--cue-side-row-gap) !important;
+}
+.compact-agent-summary-panel { min-height: 0 !important; padding: 0 !important; }
+.compact-agent-expansion-content { gap: var(--cue-side-row-gap) !important; padding: 0 !important; }
+:is(.compact-agent-expansion-content, [data-compact-agent-list], .cue-hist-own) > div.ms-2 { margin-inline-start: 0 !important; }
 
 /* 会話の行 */
 .compact-agent-row[data-workspace-agent-row] {
   height: var(--cue-h-row) !important;
   width: auto !important;
   margin-inline: 0 !important;
-  padding-inline: 4px var(--cue-inset) !important;
-  gap: var(--cue-inset) !important;
+  padding-inline: var(--cue-side-pad) !important;
+  gap: var(--cue-side-gap) !important;
   border-radius: var(--cue-radius-md) !important;
   font-size: var(--cue-text-body) !important;
-  line-height: 1.3 !important;
+  line-height: var(--cue-line-ui) !important;
   color: var(--cue-fg-soft) !important;
   transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease);
 }
@@ -811,22 +895,22 @@ button[data-floating-terminal-toggle]:hover { color: var(--foreground) !importan
 .compact-agent-row[data-workspace-agent-row] span.tabular-nums {
   font-size: var(--cue-text-meta) !important; color: var(--cue-fg-faint) !important;
 }
-/* 状態とサービスの印は同じ列を共有する。サービスの印は子エージェントなどでは省略される。
+/* 状態とサービスの印は同じ列（アイコン枠 16、絵は 14 を中央）を共有する。サービスの印は子エージェントなどでは省略される。
    状態の特定は left-column.js の STATUS_DOT と合わせ、子の件数や時刻には触れない。 */
 .compact-agent-row[data-workspace-agent-row] {
   & > :is(.cue-icon, [data-agent-icon], span.inline-flex.shrink-0[title]:not(.items-center)) {
-    flex: none; width: 14px; justify-content: center; opacity: .8;
-    & :is(svg, img) { width: 14px !important; height: 14px !important; object-fit: contain; }
+    flex: none; width: var(--cue-side-icon); justify-content: center; opacity: .8;
+    & :is(svg, img) { width: var(--cue-glyph-sm) !important; height: var(--cue-glyph-sm) !important; object-fit: contain; }
   }
   &.cue-status-shown > :is(.cue-icon, [data-agent-icon], span.inline-flex.shrink-0[title]:not(.items-center)) { display: none !important; }
   & > span.inline-flex.items-center.justify-center:not([data-agent-icon], .cue-icon) {
-    flex: none; width: 14px; justify-content: center;
+    flex: none; width: var(--cue-side-icon); justify-content: center;
     &:is([aria-label="完了"], [aria-label="処理完了"], [aria-label="Done"], [aria-label="Completed"]) { display: none !important; }
   }
   &.cue-status-seen > span.inline-flex.items-center.justify-center:not([data-agent-icon], .cue-icon) { display: none !important; }
 }
 .compact-agent-row[data-workspace-agent-row].cue-pinned::after {
-  content: ""; flex: none; width: 12px; height: 12px; margin-left: var(--cue-gap-row); opacity: .72;
+  content: ""; flex: none; width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); margin-left: var(--cue-space-2xs); opacity: .72;
   background: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 17v5'/%3E%3Cpath d='M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 17v5'/%3E%3Cpath d='M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'/%3E%3C/svg%3E") center / contain no-repeat;
@@ -836,7 +920,8 @@ button[data-floating-terminal-toggle]:hover { color: var(--foreground) !importan
 .compact-agent-row[data-workspace-agent-row]:is(:hover, .cue-menu-open) { background: var(--cue-fill-hover) !important; color: var(--foreground) !important; }
 /* 左カラム会話行のホバークイック操作（普段は非表示、ホバー・フォーカス・メニュー展開時のみ経過時間と入れ替え） */
 .compact-agent-row[data-workspace-agent-row] > .cue-row-actions {
-  display: none; align-items: center; gap: var(--cue-gap-row); flex: none; margin-right: -4px;
+  display: none; align-items: center; gap: var(--cue-space-2xs); flex: none;
+  margin-right: calc((var(--cue-h-mini) - var(--cue-glyph-sm)) / -2);   /* 端のボタンの絵の右端を時刻の右端（面 − 8）に揃える */
 }
 .compact-agent-row[data-workspace-agent-row]:is(:hover, :focus-within, .cue-menu-open):has(> .cue-row-actions) > span.tabular-nums {
   display: none !important;
@@ -896,7 +981,6 @@ button[data-floating-terminal-toggle]:hover { color: var(--foreground) !importan
    位置は px で詰めず flex の縦中央、大きさは em なので文字の大きさに追従する */
 /* 1) セクションの見出し（Bots / プロジェクト）: Orca 側で矢印が名前の後ろに置かれるようになったため、
       矢印（svg を持つ隣の span）だけを普段は隠し、ホバー時と折りたたみ時だけ出す */
-[data-sidebar-section-title] { padding-left: var(--cue-space-xs) !important; }
 [data-sidebar-section-title] + span:has(> svg) { margin-left: 0 !important; opacity: 0; transition: opacity var(--cue-ease); }
 [data-sidebar-section]:hover > [data-sidebar-section-title] + span:has(> svg),
 [data-sidebar-section]:has(> button[data-sidebar-section-fold][aria-expanded="false"]) > [data-sidebar-section-title] + span:has(> svg) { opacity: 1; }
@@ -913,39 +997,29 @@ button[data-sidebar-section-fold]:hover ~ [data-sidebar-section-title] + span:ha
 [data-repo-header-id]:is(:hover, :focus-within, [aria-expanded="false"]) div.truncate.font-semibold::after { opacity: 1; }
 [data-repo-header-id][aria-expanded="false"] div.truncate.font-semibold::after { transform: rotate(-90deg); }
 
-/* ---------- 左の一覧の文字の縦位置（会話の行） ----------
-   行の中央に「文字の箱」ではなく「字面（大文字の高さ〜ベースライン）」を置く。
-   text-box で上下の余白を字面まで削り、同じ量の内側余白で戻す（削った分で字が欠けないように）。
-   フォントの寸法から計算されるので、文字の大きさやフォントが変わっても追従する */
-.compact-agent-row[data-workspace-agent-row] span.flex-1.truncate,
-.compact-agent-row[data-workspace-agent-row] span.tabular-nums {
-  text-box: trim-both cap alphabetic;
-  padding-block: .3em;
-}
-
 /* スクロールバー: フチから離し、上下の角にも当たらないようにする。
    標準の scrollbar-width / scrollbar-color が効いていると下の細かい指定が無視されるため、auto に戻してから描く */
 .scrollbar-sleek, .worktree-sidebar-scrollbar, .cue-vs-results { scrollbar-width: auto !important; scrollbar-color: auto !important; }
-.scrollbar-sleek::-webkit-scrollbar, .worktree-sidebar-scrollbar::-webkit-scrollbar, .cue-vs-results::-webkit-scrollbar { width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); }
+.scrollbar-sleek::-webkit-scrollbar, .worktree-sidebar-scrollbar::-webkit-scrollbar, .cue-vs-results::-webkit-scrollbar { width: var(--cue-scrollbar); height: var(--cue-scrollbar); }
 .scrollbar-sleek::-webkit-scrollbar-track, .worktree-sidebar-scrollbar::-webkit-scrollbar-track, .cue-vs-results::-webkit-scrollbar-track { background: transparent; margin-block: var(--cue-space-md); }
 .scrollbar-sleek::-webkit-scrollbar-thumb, .worktree-sidebar-scrollbar::-webkit-scrollbar-thumb, .cue-vs-results::-webkit-scrollbar-thumb {
   background-color: color-mix(in srgb, var(--muted-foreground) 26%, transparent);
-  background-clip: padding-box; border: 4px solid transparent; border-radius: 999px; min-height: 32px;
+  background-clip: padding-box; border: var(--cue-space-xs) solid transparent; border-radius: 999px; min-height: var(--cue-space-2xl);
 }
 .scrollbar-sleek::-webkit-scrollbar-thumb:hover, .worktree-sidebar-scrollbar::-webkit-scrollbar-thumb:hover, .cue-vs-results::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--muted-foreground) 46%, transparent); }
 .scrollbar-sleek::-webkit-scrollbar-corner, .worktree-sidebar-scrollbar::-webkit-scrollbar-corner, .cue-vs-results::-webkit-scrollbar-corner { background: transparent; }
-/* 本文のスクロール領域は、カードの右のフチからもう少し離す */
-[data-native-chat-scroll] { margin-right: var(--cue-space-xs); }
+/* 本文の段: 純正の px-[5px] を打ち消し、文字の線を段の端（= 入力欄の段の端）に置く */
+[data-native-chat-root] .mx-auto.max-w-\(--chat-content-max-width\).px-\[5px\] { padding-inline: 0 !important; }
 /* 本文右の「メッセージへ移動」の目盛りは、スクロールバーの内側へ逃がす */
-[data-native-chat-rail] { right: 24px !important; }
+[data-native-chat-rail] { right: var(--cue-space-xl) !important; }
 
 /* ---------- アクティビティ（ベルを押したときの一覧） ----------
    一覧の項目は Orca がワークツリーのカードと同じ部品で作っているので、上のカードを平らにする指定が
    そのまま掛かって、選択中の項目が分からなくなっていた。ここで会話の行と同じ見た目に戻す */
 [data-activity-virtual-list] [data-worktree-card-surface] {
-  margin: 0 0 var(--cue-gap-row) !important;
+  margin: 0 0 var(--cue-space-2xs) !important;
   width: auto !important;
-  padding: var(--cue-inset) var(--cue-space-md) !important;
+  padding: var(--cue-space-sm) var(--cue-space-md) !important;
   border-radius: var(--cue-radius-md) !important;
   background: transparent !important;
   box-shadow: none !important;
@@ -960,7 +1034,7 @@ button[data-sidebar-section-fold]:hover ~ [data-sidebar-section-title] + span:ha
 [data-activity-virtual-list] [data-worktree-card-surface] :is(.line-clamp-2, .line-clamp-3):not(.cursor-pointer) {
   -webkit-line-clamp: 2 !important; line-clamp: 2 !important;
   font-size: var(--cue-text-label) !important;
-  line-height: 1.55 !important;
+  line-height: var(--cue-line-label) !important;
   color: var(--cue-fg-muted) !important;
 }
 [data-activity-virtual-list] [data-worktree-card-surface] :is(.line-clamp-2, .line-clamp-3):not(.cursor-pointer) :is(strong, b, em, h1, h2, h3, h4) { font-weight: inherit !important; font-style: normal !important; font-size: inherit !important; color: inherit !important; }
@@ -968,36 +1042,35 @@ button[data-sidebar-section-fold]:hover ~ [data-sidebar-section-title] + span:ha
   font: inherit !important; background: none !important; border: 0 !important; padding: 0 !important; color: inherit !important;
 }
 
-/* ベル（アクティビティ）: 横幅は隣のボタンと同じ 24px。数字は出さず、
+/* 左端のレールのベル（アクティビティ）: 横幅は隣のボタンと同じ h-chip。数字は出さず、
    知らせがあるときだけベルの右上に点を出す（0 件のときは点も出さない）。
-   チャット本文の大量のボタンを照合しないよう、タイトルバー・左の列・タブ列の中だけに絞る */
-:is(.titlebar, [data-app-left-column], [data-sidebar-content-shell], [data-tab-group-strip-id]) button:has(> span > svg.lucide-bell),
+   プロジェクト見出しのベルは純正のまま（ボタン直下に絵だけを持つ形で、点も純正が出す） */
 button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
   width: var(--cue-h-chip) !important;
   & > span.relative { width: 100% !important; height: 100% !important; display: grid !important; place-items: center; }
   & svg.lucide-bell { position: static !important; }
   & [aria-label] > span:first-child {
-    right: auto !important; left: calc(50% + 2px) !important; top: calc(50% - 8px) !important;
+    right: auto !important; left: calc(50% + var(--cue-space-2xs)) !important; top: calc(50% - var(--cue-space-sm)) !important;   /* ベルの絵（16）の右上の角 */
     width: auto !important; height: auto !important;
   }
   & [aria-label$=" 0"] > span:first-child { display: none !important; }
 }
 
 /* ---------- Chat UI Enhance のお知らせ（画面の右下に出す。Windows の通知は使わない） ---------- */
-.cue-toasts { position: fixed; right: 16px; bottom: 40px; z-index: 2147483000; display: flex; flex-direction: column; gap: var(--cue-inset); pointer-events: none; }
+.cue-toasts { position: fixed; right: var(--cue-space-lg); bottom: calc(var(--cue-status-height) + var(--cue-space-lg)); z-index: 2147483000; display: flex; flex-direction: column; gap: var(--cue-space-sm); pointer-events: none; }
 .cue-toast {
-  pointer-events: auto; width: 300px; box-sizing: border-box; padding: var(--cue-edge) 14px var(--cue-space-md);
+  pointer-events: auto; width: var(--cue-toast-w); box-sizing: border-box; padding: var(--cue-space-md) var(--cue-space-lg);
   border-radius: var(--cue-radius-lg); background: var(--cue-paper, var(--popover)); color: var(--foreground);
   box-shadow: var(--cue-shadow-float);
-  font-size: var(--cue-text-body); line-height: 1.5; animation: cue-toast-in var(--cue-dur-panel) var(--cue-ease-out);
+  font-size: var(--cue-text-body); line-height: var(--cue-line-body); animation: cue-toast-in var(--cue-dur-panel) var(--cue-ease-out);
 }
-.cue-toast-compact { width: auto; max-width: 280px; padding: var(--cue-inset) var(--cue-edge); font-size: var(--cue-text-label); align-self: flex-end; }
+.cue-toast-compact { width: auto; max-width: var(--cue-toast-w); padding: var(--cue-space-sm) var(--cue-space-md); font-size: var(--cue-text-label); line-height: var(--cue-line-label); align-self: flex-end; }
 .cue-toast-compact .cue-toast-title { font-weight: 500; }
 .cue-toast-title { font-weight: 600; }
-.cue-toast-body { max-height: 50vh; overflow-y: auto; overflow-wrap: anywhere; margin-top: var(--cue-gap-row); color: var(--muted-foreground); font-size: var(--cue-text-label); white-space: pre-line; }
-.cue-toast-actions { display: flex; justify-content: flex-end; gap: var(--cue-space-sm); margin-top: var(--cue-edge); }
+.cue-toast-body { max-height: 50vh; overflow-y: auto; overflow-wrap: anywhere; margin-top: var(--cue-space-2xs); color: var(--muted-foreground); font-size: var(--cue-text-label); line-height: var(--cue-line-label); white-space: pre-line; }
+.cue-toast-actions { display: flex; justify-content: flex-end; gap: var(--cue-space-sm); margin-top: var(--cue-space-md); }
 .cue-toast-actions button {
-  height: var(--cue-h-row); padding: 0 var(--cue-edge); border-radius: var(--cue-radius-md); border: 0; cursor: pointer;
+  height: var(--cue-h-row); padding: 0 var(--cue-space-md); border-radius: var(--cue-radius-md); border: 0; cursor: pointer;
   font: inherit; font-size: var(--cue-text-label); background: transparent; color: var(--muted-foreground);
 }
 .cue-toast-actions button:hover { background: var(--cue-fill-hover); color: var(--foreground); }
@@ -1010,12 +1083,12 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 .cue-edit:disabled { opacity: .35; pointer-events: none; }
 .cue-editing .bg-chat-user-surface { outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: 2px; }
 .cue-editbar {
-  display: flex; align-items: center; gap: var(--cue-inset); margin: 0 var(--cue-space-xs) var(--cue-space-sm); padding: var(--cue-space-sm) var(--cue-space-sm) var(--cue-space-sm) var(--cue-edge);
+  display: flex; align-items: center; gap: var(--cue-space-sm); margin: 0 var(--cue-space-xs) var(--cue-space-sm); padding: var(--cue-space-sm) var(--cue-space-sm) var(--cue-space-sm) var(--cue-space-md);
   border-radius: var(--cue-radius-lg); background: color-mix(in srgb, var(--primary) 8%, var(--background));
-  color: var(--muted-foreground); font-size: var(--cue-text-label); line-height: 1.4;
+  color: var(--muted-foreground); font-size: var(--cue-text-label); line-height: var(--cue-line-ui);
 }
 .cue-editbar span { flex: 1; min-width: 0; }
-.cue-editbar button { flex: none; padding: 4px var(--cue-edge); border-radius: var(--cue-radius-md); font-size: var(--cue-text-label); color: var(--foreground); }
+.cue-editbar button { flex: none; padding: var(--cue-space-xs) var(--cue-space-md); border-radius: var(--cue-radius-md); font-size: var(--cue-text-label); color: var(--foreground); }
 .cue-editbar button:hover { background: var(--cue-fill-press); }
 /* 発言下の操作行。ホバー時も通常のレイアウトに含め、折り返した分も Orca が計測できるようにする。
    表示・非表示は純正の hover / focus-visible に従い、常時表示と編集中だけ上書きする。 */
@@ -1030,10 +1103,9 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
   padding-block: 0 !important;
 
   & > :is(time, .cue-time) { order: 1; }
-  &:has(button) > :is(time, .cue-time) { margin-inline-start: 6px; }
+  &:has(button) > :is(time, .cue-time) { margin-inline-start: var(--cue-space-sm); }
   html.cue-no-hover-actions & { opacity: 1 !important; pointer-events: auto !important; }
 }
-[data-native-chat-message-author="agent"] > [data-native-chat-reply-actions] { margin-top: var(--cue-inset); }
 [data-native-chat-message-author="user"] > [data-native-chat-find-skip]:is(.cue-actrow, :has(> button, > time)) { justify-content: flex-end; }
 [data-native-chat-message-author="user"]:is(:last-child, .cue-editing) > [data-native-chat-find-skip] {
   opacity: 1 !important;
@@ -1042,35 +1114,38 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 
 /* 左カラムの日付区切り（ピン留め / 今日 / 昨日 / 7 日以内 / 30 日以内 / それ以前）— クリックで折りたたみ可能 */
 .cue-date-sep {
-  display: flex; align-items: center; gap: var(--cue-inset);
-  margin: var(--cue-space-xs) 0 0;
-  padding: 4px var(--cue-inset) 2px 4px;
+  display: flex; align-items: center; gap: var(--cue-side-gap);
+  height: var(--cue-side-label); box-sizing: border-box;
+  margin: 0;
+  padding: 0 var(--cue-side-pad);
   font-size: var(--cue-text-meta);
   font-weight: 500;
-  line-height: 1.2;
+  line-height: var(--cue-line-ui);
   text-align: left;
   color: var(--cue-fg-muted);
   background: transparent;
   border: 0;
   user-select: none;
   cursor: pointer;
-  border-radius: var(--cue-radius-sm);
+  border-radius: var(--cue-radius-md);   /* ホバーの面は会話行と同じ形 */
   transition: color var(--cue-ease), background-color var(--cue-ease);
 }
 .cue-date-sep:is(:hover, :focus-visible) {
   color: var(--foreground);
   background: var(--cue-fill-hover);
 }
-.cue-date-sep:focus-visible { outline: 1px solid var(--ring, currentColor); outline-offset: -1px; }
+.cue-date-sep:focus-visible { outline: none; box-shadow: var(--cue-focus-inset); }   /* カードの端で切れないよう内側の輪 */
 .cue-date-sep::before {
-  content: ""; flex: none; width: 14px; height: 12px;
+  content: ""; flex: none; width: var(--cue-side-icon); height: var(--cue-glyph-xs);
   background: currentColor;
   -webkit-mask: var(--cue-chev) center / contain no-repeat; mask: var(--cue-chev) center / contain no-repeat;
   opacity: .7; transition: opacity var(--cue-ease), transform var(--cue-ease);
 }
 .cue-date-sep:is(:hover, :focus-visible)::before { opacity: 1; }
 .cue-date-sep.cue-bucket-folded::before { transform: rotate(-90deg); }
-.cue-archive-sep { margin-top: var(--cue-space-sm); }
+/* 2 つ目以降の小見出し（日付・アーカイブ）は前の行から少し離す。
+   先頭（.cue-flat-first）や、折りたたんだ見出しの直後（.cue-after-folded）は通常の行間（gap: 2）に揃える */
+.cue-date-sep:not(:first-child, .cue-flat-first, .cue-after-folded) { margin-top: var(--cue-side-group-gap); }
 .cue-archived-row { opacity: .68; }
 .cue-archived-row:is(:hover, :focus-within) { opacity: 1; }
 .cue-bucket-hidden, .cue-archived-hidden { display: none !important; }
@@ -1079,36 +1154,23 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 /* 状態の印は出さない（Orca も「完了」の印は隠している。空の印でも間隔の分だけ字下げがずれるため消す） */
 .cue-closed-row .cue-dot { display: none !important; }
 /* 開いている会話が 0 件のときの自前の一覧（Orca の一覧と同じ位置・形） */
-.cue-hist-own { display: flex; flex-direction: column; margin-left: -4px; margin-right: -4px; }
+.cue-hist-own { display: flex; flex-direction: column; }   /* 左右の位置は Orca の一覧と同じ規則（上の「行の面をカードの左右端に」） */
 .cue-hist-own[hidden] { display: none; }
 [data-compact-agent-list].cue-flat-folded { display: none !important; }
 /* 開いている会話が 0 件でワークツリーが休止表示（薄く）になっても、履歴の一覧は普通の濃さで出す */
 [data-worktree-sleeping-dim]:has(.cue-hist-own) { opacity: 1 !important; filter: none !important; }
-/* 左の一覧：プロジェクトを上、Bots を一番下に（Bots の区切り線・リサイズハンドルも上側へ移して下端のはみ出しスクロールを防ぐ） */
-[data-sidebar-content-viewport] > [data-sidebar-bots-split] {
-  order: 1;
-  border-bottom-width: 0 !important;
-  border-top-width: 1px; border-top-style: solid;
-  padding-bottom: var(--cue-space-sm) !important; padding-top: 0;
-  min-height: 0 !important;
-}
-[data-sidebar-content-viewport] > [data-sidebar-bots-split] > [data-sidebar-bots-resize-handle] {
-  top: -4px !important;
-  bottom: auto !important;
-}
-[data-sidebar-content-viewport] > [data-sidebar-bots-split] > [data-sidebar-bots-resize-handle] > div {
-  top: 3px !important;
-  bottom: auto !important;
-}
+/* 左の一覧の Bots: 並び順（プロジェクトが上か Bots が上か）は Orca の見出しのドラッグに任せる（区切り線・リサイズハンドルも純正が付け替える）。
+   純正の最小の高さ（min-h-12 など）は外す */
+[data-sidebar-content-viewport] > [data-sidebar-bots-split] { min-height: 0 !important; }
 [data-sidebar-content-viewport] > [data-sidebar-bots-split] [data-sidebar-section-header="bots"] { margin-top: var(--cue-space-xs) !important; }
 
 /* 下の使用量表示：ラベル・メーター・%・残り時間。文字の色は元のまま、使用率が高いときだけ色を変える */
 [data-usage-trigger]:has(.cue-usage) > span.text-muted-foreground:first-child { display: none !important; }
 .cue-usage-src { display: none !important; }
-.cue-usage { display: inline-flex; align-items: center; gap: var(--cue-edge); line-height: 1; font-size: var(--cue-text-meta); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cue-usage { display: inline-flex; align-items: center; gap: var(--cue-space-md); line-height: var(--cue-line-ui); font-size: var(--cue-text-meta); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cue-u { display: inline-flex; align-items: center; gap: var(--cue-space-sm); }
-.cue-ut { display: block; width: 56px; height: 4px; border-radius: 2px; background: color-mix(in srgb, currentColor 18%, transparent); overflow: hidden; flex: none; }
-.cue-ut i { display: block; height: 100%; border-radius: 2px; background: currentColor; opacity: .55; }
+.cue-ut { display: block; width: var(--cue-meter-w); height: var(--cue-meter-h); border-radius: calc(var(--cue-meter-h) / 2); background: color-mix(in srgb, currentColor 18%, transparent); overflow: hidden; flex: none; }
+.cue-ut i { display: block; height: 100%; border-radius: inherit; background: currentColor; opacity: .55; }
 .cue-ut.warn i { background: var(--cue-warn); opacity: 1; }
 .cue-ut.bad i { background: var(--cue-danger); opacity: 1; }
 .cue-uv.warn { color: var(--cue-warn); }
@@ -1116,9 +1178,9 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 
 /* Runtime の使用量表示にも CUE のメーター設定を反映する。 */
 .cue-meter-format .uir-usage-list {
-  --uir-usage-gap: 6px;
-  --uir-usage-list-gap: 12px;
-  --uir-usage-width: 56px;
+  --uir-usage-gap: var(--cue-space-sm);   /* .cue-u と同じ */
+  --uir-usage-list-gap: var(--cue-space-md);   /* .cue-usage と同じ */
+  --uir-usage-width: var(--cue-meter-w);
   --uir-usage-track-display: block;
   --uir-usage-punctuation: none;
 }
@@ -1130,7 +1192,7 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 /* 会話の右クリックメニューと削除・リネームの確認（Orca のメニュー・ダイアログの見た目に寄せる） */
 /* UI Runtime のメニューとダイアログの影を共有。 */
 .cue-ctx { position: fixed; z-index: 2147483000; min-width: min(176px, calc(100vw - 8px)); max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow: auto; padding: var(--cue-space-sm); border-radius: var(--uir-menu-radius, 12px); background: var(--uir-menu-bg, var(--popover, #fff)); color: var(--uir-menu-fg, var(--popover-foreground, inherit)); border: 1px solid var(--uir-menu-border, var(--floating-border, var(--menu-border-default, var(--cue-hair)))); box-shadow: var(--uir-menu-shadow, var(--uir-menu-elevation)); }
-.cue-ctx-item { display: flex; align-items: center; gap: var(--cue-inset); width: 100%; padding: 5px var(--cue-space-md); border-radius: var(--uir-menu-item-radius, var(--radius-md, 8px)); font-size: var(--cue-text-body); font-weight: 400; line-height: 16px; text-align: left; background: transparent; border: 0; cursor: default; color: inherit; user-select: none; transition: background-color var(--cue-ease); }
+.cue-ctx-item { display: flex; align-items: center; gap: var(--cue-space-sm); width: 100%; padding: var(--cue-space-xs) var(--cue-space-md); border-radius: var(--uir-menu-item-radius, var(--radius-md, 8px)); font-size: var(--cue-text-body); font-weight: 400; line-height: var(--cue-line-ui); text-align: left; background: transparent; border: 0; cursor: default; color: inherit; user-select: none; transition: background-color var(--cue-ease); }
 .cue-ctx-item svg { width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); flex: none; color: var(--muted-foreground, currentColor); stroke-width: 1.5; pointer-events: none; }
 .cue-ctx-item:hover, .cue-ctx-item:focus-visible { background: var(--uir-menu-highlight, rgb(0 0 0 / .08)); outline: none; }
 .dark .cue-ctx-item:hover, .dark .cue-ctx-item:focus-visible { background: var(--uir-menu-highlight, rgb(255 255 255 / .14)); }
@@ -1138,25 +1200,25 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 .cue-ctx-danger svg { color: currentColor; }
 .cue-ctx-danger:hover, .cue-ctx-danger:focus-visible { background: color-mix(in srgb, var(--cue-danger-solid) 10%, transparent); }
 .dark .cue-ctx-danger:hover, .dark .cue-ctx-danger:focus-visible { background: color-mix(in srgb, var(--cue-danger-solid) 20%, transparent); }
-.cue-ctx-sep { height: 1px; margin: 6px -6px; background: var(--cue-hair); }
+.cue-ctx-sep { height: 1px; margin: var(--cue-space-xs) calc(-1 * var(--cue-space-sm));   /* メニューの余白を打ち消して端まで */ background: var(--cue-hair); }
 .cue-confirm { position: fixed; inset: 0; z-index: 2147483001; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / 55%); }
 .cue-confirm-box {
-  width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 1.5rem;
+  width: min(400px, calc(100vw - 2 * var(--cue-space-lg))); max-height: calc(100vh - 2 * var(--cue-space-lg)); overflow: auto; padding: var(--cue-space-xl);
   border-radius: var(--uir-dialog-radius, var(--radius, 10px));
   background: var(--dialog-surface, var(--background)); color: var(--foreground);
   border: 1px solid var(--floating-border, var(--floating-border-default, var(--cue-hair)));
   box-shadow: var(--uir-dialog-shadow, var(--uir-dialog-elevation));
 }
 .cue-confirm-title { font-size: var(--cue-text-title); font-weight: 600; }
-.cue-confirm-name { margin-top: var(--cue-inset); font-size: var(--cue-text-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cue-confirm-name { margin-top: var(--cue-space-sm); font-size: var(--cue-text-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cue-confirm-body { margin-top: var(--cue-space-xs); font-size: var(--cue-text-body); opacity: .7; }
-.cue-confirm-actions { display: flex; justify-content: flex-end; gap: var(--cue-inset); margin-top: var(--cue-space-lg); }
-.cue-confirm-actions button { height: var(--cue-h-btn-lg); padding: 0 14px; border-radius: var(--cue-radius-md); font-size: var(--cue-text-body); border: 1px solid var(--cue-hair); background: transparent; color: inherit; }
+.cue-confirm-actions { display: flex; justify-content: flex-end; gap: var(--cue-space-sm); margin-top: var(--cue-space-lg); }
+.cue-confirm-actions button { height: var(--cue-h-btn-lg); padding: 0 var(--cue-space-md); border-radius: var(--cue-radius-md); font-size: var(--cue-text-body); border: 1px solid var(--cue-hair); background: transparent; color: inherit; }
 .cue-confirm-actions button:focus-visible { outline: none; box-shadow: var(--cue-focus); }   /* フォーカスは 1.5px の輪 */
 .cue-confirm-actions .cue-confirm-ok { background: var(--cue-danger-solid); border-color: var(--cue-danger-solid); color: #fff; }
 .cue-confirm-actions .cue-rename-ok { background: var(--primary, #111); border-color: var(--primary, #111); color: var(--primary-foreground, #fff); }
 .cue-rename-input {
-  width: 100%; box-sizing: border-box; margin-top: var(--cue-edge); height: var(--cue-h-btn-lg); padding: 0 var(--cue-space-md);
+  width: 100%; box-sizing: border-box; margin-top: var(--cue-space-md); height: var(--cue-h-btn-lg); padding: 0 var(--cue-space-md);
   border-radius: var(--cue-radius-md); border: 1px solid var(--cue-hair);
   background: var(--background, transparent); color: inherit; font: inherit; font-size: var(--cue-text-body);
 }
@@ -1169,27 +1231,26 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 }
 
 /* ---------- 左サイドバー最上部: 独自の検索欄と統合検索結果 ----------
-   検索欄は純正の検索ボタン（flex / gap-2 / px-2 py-1.5 / 13px・500・tracking-tight / 虫眼鏡 16）と同じ箱にし、
-   上の「左カラムのアイコンの列」と同じく面の端を 2 だけ左へ広げる。虫眼鏡と文字は純正と同じ線（69 / 84）に乗る。
-   結果の行も同じ線に乗せる: 面の端は一覧のカードと同じ（検索欄の面より 2 内側）、行の中は 6 + 印 16 + 間 8 */
+   検索欄は純正の検索ボタン（flex / gap-2 / px-2 py-1.5 / 13px・500 / 虫眼鏡 16）と同じ箱で、
+   面・虫眼鏡・文字は左カラムのグリッド（--cue-side-*）に乗る。結果の行も同じ線に乗せる */
 .cue-vs-native-hidden { display: none !important; }
 .cue-vs-box {
-  box-sizing: border-box; display: flex; align-items: center; gap: var(--cue-inset);
-  margin: 0 0 0 -2px; width: calc(100% + 2px); height: var(--cue-h-row); padding: 0 var(--cue-inset);
+  box-sizing: border-box; display: flex; align-items: center; gap: var(--cue-side-gap);
+  margin: 0; width: 100%; height: var(--cue-h-row); padding: 0 var(--cue-side-pad);
   border: 0; border-radius: var(--cue-radius-md);
-  background: var(--cue-paper); box-shadow: var(--cue-shadow-line);
-  font-size: var(--cue-text-body); font-weight: 500; letter-spacing: -0.025em; color: var(--foreground);
+  background: var(--cue-paper); box-shadow: var(--cue-shadow-selected);   /* 線は内側: 見た目の端 = 左カラムの面の線 */
+  font-size: var(--cue-text-body); font-weight: 500; color: var(--foreground);
   cursor: text; transition: background-color var(--cue-ease), box-shadow var(--cue-ease);
 }
 /* ホバー: 面をわずかに沈め、線を hair より少し濃く（入力中は輪を優先するので外す） */
 .cue-vs-box:hover:not(:focus-within) {
   background: color-mix(in srgb, var(--foreground) 3%, var(--cue-paper));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 12%, transparent);
 }
 .cue-vs-box:focus-within { box-shadow: var(--cue-focus); }   /* 名前の変更欄と同じ 1.5px の輪 */
 /* 虫眼鏡: 純正と同じ（サイドバーの文字色を 30% の不透明度、線の太さ 1.75）。ホバーで .42、入力中は .55 */
 .cue-vs-icon {
-  flex: none; display: inline-flex; width: var(--cue-glyph); height: var(--cue-glyph); pointer-events: none;
+  flex: none; display: inline-flex; width: var(--cue-side-icon); height: var(--cue-side-icon); pointer-events: none;
   color: var(--worktree-sidebar-foreground, var(--foreground)); opacity: .3;
   transition: opacity var(--cue-ease);
 }
@@ -1197,23 +1258,24 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 .cue-vs-box:hover .cue-vs-icon { opacity: .42; }
 .cue-vs-box:focus-within .cue-vs-icon { opacity: .55; }
 @media (forced-colors: active) { .cue-vs-icon { opacity: 1; } }   /* 純正の forced-colors:opacity-100 と同じ */
-/* 高さは純正の文字の行と同じ（line-height を受け継ぐ）。入力欄だけの既定の高さを持ち込まない */
+/* 行の高さは 1 行の UI 文字と同じ。入力欄だけの既定の高さを持ち込まない（箱の高さは .cue-vs-box が決める） */
 .cue-vs-input {
   flex: 1; min-width: 0; height: auto; padding: 0; margin: 0;
   border: 0; outline: none; box-shadow: none; background: transparent; -webkit-appearance: none; appearance: none;
-  font: inherit; font-size: var(--cue-text-body); font-weight: 400; line-height: inherit; letter-spacing: inherit; color: var(--foreground);
+  font: inherit; font-size: var(--cue-text-body); font-weight: 400; line-height: var(--cue-line-ui); color: var(--foreground);
 }
 .cue-vs-input::placeholder { color: var(--cue-fg-faint); font-weight: 500; opacity: 1; transition: color var(--cue-ease); }   /* 純正の「検索」と同じ太さ */
 .cue-vs-input::-webkit-search-cancel-button { display: none; }   /* 消すボタンは自前の 1 つだけ */
 /* 消すボタン: 20 の押し面。上下を 2 ずつ食い込ませ、行の高さ（純正と同じ）を変えない */
 .cue-vs-clear {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: var(--cue-h-mini); height: var(--cue-h-mini); padding: 0; margin: -2px -4px -2px 0;
+  width: var(--cue-h-mini); height: var(--cue-h-mini); padding: 0;
+  margin: calc(-1 * var(--cue-space-2xs)) calc((var(--cue-h-mini) - var(--cue-glyph-xs)) / -2) calc(-1 * var(--cue-space-2xs)) 0;   /* 右: 絵の右端を面 − 8 に */
   border: 0; border-radius: var(--cue-radius-sm); background: transparent;
-  color: var(--cue-fg-muted); font: inherit; font-size: 14px; font-weight: 400; line-height: 1; cursor: pointer;
+  color: var(--cue-fg-muted); cursor: pointer;
   transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease);
 }
-.cue-vs-clear svg { width: 12px; height: 12px; }
+.cue-vs-clear svg { width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); }
 .cue-vs-clear:hover { background: var(--cue-fill-hover); color: var(--foreground); }
 .cue-vs-clear:focus-visible { outline: none; color: var(--foreground); box-shadow: var(--cue-focus); }
 .cue-vs-clear[hidden] { display: none; }
@@ -1222,16 +1284,16 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 .cue-vs-panel { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .cue-vs-panel[hidden] { display: none !important; }
 /* 範囲の切り替え（全て / プロジェクト / ワークスペース）: 右パネルの切り替えと同じ溝とチップ。
-   左右は検索欄の面と同じ線（左は 2 広げる）、文字の長さに応じて幅を分け、狭いときは省略記号 */
+   左右は面の線、文字の長さに応じて幅を分け、狭いときは省略記号 */
 .cue-vs-scope {
   flex: none; box-sizing: border-box; display: flex; align-items: stretch; gap: 0;
-  height: 26px; margin: var(--cue-space-sm) var(--cue-inset) var(--cue-gap-row) var(--cue-space-sm); padding: var(--cue-gap-row);
+  height: var(--cue-action); margin: var(--cue-space-sm) var(--cue-side-gutter) var(--cue-space-2xs); padding: var(--cue-space-2xs);
   border-radius: var(--cue-radius-md); background: var(--cue-fill-hover);
 }
 .cue-vs-scope-btn {
   flex: 1 1 auto; min-width: 0; padding: 0 var(--cue-space-sm); margin: 0;
   border: 0; border-radius: var(--cue-radius-sm); background: transparent;
-  font: inherit; font-size: var(--cue-text-meta); font-weight: 500; line-height: 1; letter-spacing: 0;
+  font: inherit; font-size: var(--cue-text-meta); font-weight: 500; line-height: var(--cue-line-ui);
   color: var(--cue-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
   transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease);
 }
@@ -1242,21 +1304,21 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 
 .cue-vs-results {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  display: flex; flex-direction: column; gap: var(--cue-gap-row);
-  padding: var(--cue-gap-row) var(--cue-inset) var(--cue-inset);   /* 左右 8: 一覧のカードの面と同じ */
+  display: flex; flex-direction: column; gap: var(--cue-space-2xs);
+  padding: var(--cue-space-2xs) var(--cue-side-gutter) var(--cue-space-sm);   /* 左右: 行の面 = 面の線 */
 }
 .cue-vs-results[hidden] { display: none !important; }
-/* 件数: 左の一覧のプロジェクト見出しと同じ小さな見出し。文字は行の印の左端（行の端から 6）に */
+/* 件数: セクション見出しと同じく、文字をアイコン枠の左端に */
 .cue-vs-header {
-  flex: none; padding: var(--cue-space-sm) var(--cue-space-sm) var(--cue-gap-row);
-  font-size: var(--cue-text-meta); font-weight: 500; line-height: 1.5; letter-spacing: 0.02em; color: var(--cue-fg-muted);
+  flex: none; padding: var(--cue-space-sm) var(--cue-side-pad) var(--cue-space-2xs);
+  font-size: var(--cue-text-meta); font-weight: 500; line-height: var(--cue-line-ui); color: var(--cue-fg-muted);
   font-variant-numeric: tabular-nums;
 }
-.cue-vs-empty { padding: 24px var(--cue-edge); text-align: center; font-size: var(--cue-text-label); line-height: 1.55; color: var(--cue-fg-muted); }
+.cue-vs-empty { padding: var(--cue-space-xl) var(--cue-space-md); text-align: center; font-size: var(--cue-text-label); line-height: var(--cue-line-label); color: var(--cue-fg-muted); }
 
 .cue-vs-row {
-  flex: none; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--cue-gap-row);
-  width: 100%; padding: 7px var(--cue-space-sm); margin: 0;
+  flex: none; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--cue-space-2xs);
+  width: 100%; padding: var(--cue-space-sm) var(--cue-side-pad); margin: 0;
   border: 0; border-radius: var(--cue-radius-md); background: transparent;
   color: var(--foreground); font: inherit; text-align: left; cursor: pointer;
   transition: background-color var(--cue-ease), box-shadow var(--cue-ease);
@@ -1265,41 +1327,41 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 .cue-vs-row:active { background: var(--cue-fill-press); }
 /* 選択中 = パネルの色（タブ・切り替えの選択中と同じ見え方） */
 .cue-vs-row.cue-vs-row-selected,
-.cue-vs-row[aria-selected="true"] { background: var(--cue-paper); box-shadow: var(--cue-shadow-line); }
-.cue-vs-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--ring, currentColor); }
-.cue-vs-row-top { display: flex; align-items: center; gap: var(--cue-inset); min-width: 0; }
-/* 印は 16 の枠（検索欄の虫眼鏡と同じ列）に 14 の絵を置く */
-.cue-vs-agent { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--cue-glyph); height: var(--cue-glyph); opacity: .85; }
+.cue-vs-row[aria-selected="true"] { background: var(--cue-paper); box-shadow: var(--cue-shadow-selected); }
+.cue-vs-row:focus-visible { outline: none; box-shadow: var(--cue-focus-inset); }
+.cue-vs-row-top { display: flex; align-items: center; gap: var(--cue-side-gap); min-width: 0; }
+/* 印はアイコン枠（検索欄の虫眼鏡と同じ列）に 14 の絵を置く */
+.cue-vs-agent { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--cue-side-icon); height: var(--cue-side-icon); opacity: .85; }
 .cue-vs-agent svg, .cue-vs-agent img { width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); }
 .cue-vs-title {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--cue-text-body); font-weight: 500; line-height: 1.45; letter-spacing: 0.01em; color: var(--foreground);
+  font-size: var(--cue-text-body); font-weight: 500; line-height: var(--cue-line-ui); color: var(--foreground);
 }
-.cue-vs-time { flex: none; font-size: var(--cue-text-meta); line-height: 1.45; font-variant-numeric: tabular-nums; color: var(--cue-fg-faint); }
-/* 抜粋と補足は、印（16）＋間（8）＝ 24 だけ下げて題名の文字の線（84）にそろえる */
+.cue-vs-time { flex: none; font-size: var(--cue-text-meta); line-height: var(--cue-line-ui); font-variant-numeric: tabular-nums; color: var(--cue-fg-faint); }
+/* 抜粋と補足は、アイコン枠 + 間 だけ下げて題名と同じ文字の線にそろえる */
 .cue-vs-snippet {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
-  padding-left: 24px; font-size: var(--cue-text-label); line-height: 1.5; color: var(--cue-fg-muted);
+  padding-left: calc(var(--cue-side-icon) + var(--cue-side-gap)); font-size: var(--cue-text-label); line-height: var(--cue-line-label); color: var(--cue-fg-muted);
   overflow-wrap: anywhere;
 }
 .cue-vs-meta {
-  padding-left: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--cue-text-meta); line-height: 1.5; color: var(--cue-fg-faint);
+  padding-left: calc(var(--cue-side-icon) + var(--cue-side-gap)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--cue-text-meta); line-height: var(--cue-line-ui); color: var(--cue-fg-faint);
 }
 /* 一致した語: 注意色を薄く敷き、文字は前景の色に戻す（背景・パネル・ホバー面のどの上でも 4.5:1 を大きく超える） */
 mark.cue-vs-hl {
   background: color-mix(in srgb, var(--cue-warn) var(--cue-vs-hl-mix), transparent);
   color: var(--foreground); font-weight: 500;
-  border-radius: 3px; padding: 0 var(--cue-gap-row); margin: 0 -1px;
+  border-radius: var(--cue-radius-xs); padding: 0 var(--cue-space-2xs); margin: 0 calc(-1 * var(--cue-space-2xs));   /* 地だけ広げ、文字の位置は動かさない */
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
 }
 
 /* ---------- 新しいチャット（左上の行・ワークツリー行のペン・エージェントの選択） ----------
-   左上の行は検索欄と同じ箱（面の端を 2 だけ左へ・px-2 py-1.5・13px 500）で、アイコンと文字を 69 / 84 の線に乗せる。
+   左上の行は検索欄と同じ箱（px-2 py-1.5・13px 500）で、面・アイコン・文字を左カラムのグリッドに乗せる。
    普段は面を持たない（白い面の検索欄と区別する）。ホバーで fill-hover、押した瞬間は fill-press */
 .cue-nc-row {
-  box-sizing: border-box; display: flex; align-items: center; min-width: 0; min-height: 31.5px;
-  margin: 2px 0 0 -2px; width: calc(100% + 2px); overflow: hidden;
+  box-sizing: border-box; display: flex; align-items: center; min-width: 0; height: var(--cue-side-row);
+  margin: 0; width: 100%; overflow: hidden;   /* 検索欄との間はナビの行間 */
   border-radius: var(--cue-radius-md); background: transparent;
   container-type: inline-size;
   transition: background-color var(--cue-ease), box-shadow var(--cue-ease);
@@ -1308,18 +1370,20 @@ mark.cue-vs-hl {
 .cue-nc-row:active { --cue-ease: 0s linear; background: var(--cue-fill-press); }
 .cue-nc-row:has(> .cue-nc-main:focus-visible) { --cue-ease: 0s linear; box-shadow: var(--cue-focus); }
 .cue-nc-main {
-  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--cue-inset);
-  padding: var(--cue-space-sm) var(--cue-inset); margin: 0; border: 0; border-radius: var(--cue-radius-md); background: transparent; overflow: hidden;
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--cue-side-gap);
+  align-self: stretch; padding: 0 var(--cue-side-pad); margin: 0; border: 0; border-radius: var(--cue-radius-md); background: transparent; overflow: hidden;
   text-align: left; cursor: pointer; outline: none;
-  font: inherit; font-size: var(--cue-text-body); font-weight: 500; line-height: inherit; letter-spacing: -0.025em;
+  font: inherit; font-size: var(--cue-text-body); font-weight: 500; line-height: var(--cue-line-ui);
   color: var(--cue-fg-muted); transition: color var(--cue-ease);
 }
 .cue-nc-row:is(:hover, .cue-nc-open) .cue-nc-main { color: var(--foreground); }
 .cue-nc-icon {
-  flex: none; width: var(--cue-glyph); height: var(--cue-glyph); display: inline-flex; align-items: center; justify-content: center; pointer-events: none;
+  flex: none; width: var(--cue-side-icon); height: var(--cue-side-icon); display: inline-flex; align-items: center; justify-content: center; pointer-events: none;
   color: var(--cue-fg-faint); transition: color var(--cue-ease);
 }
-.cue-nc-icon svg { width: var(--cue-glyph); height: var(--cue-glyph); stroke-width: 1.75; }
+.cue-nc-icon svg { width: var(--cue-glyph); height: var(--cue-glyph); stroke-width: 1.5; }
+/* ペンは 16 の格子で描いた 1px 線（new-chat.js の penIcon）。他のアイコン向けの太さを当てない */
+:is(.cue-nc-icon, .cue-wt-newchat, .cue-home-tab-icon) svg.cue-pen { stroke-width: 1; }
 .cue-nc-row:is(:hover, .cue-nc-open) .cue-nc-icon { color: var(--cue-fg-soft); }
 @media (forced-colors: active) { .cue-nc-icon { color: CanvasText; } }
 .cue-nc-label { flex: none; white-space: nowrap; }
@@ -1333,7 +1397,7 @@ mark.cue-vs-hl {
 .cue-nc-dest-agent[hidden], .cue-nc-dest[hidden] { display: none; }
 .cue-nc-dest-wt {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: var(--cue-text-meta); font-weight: 400; letter-spacing: 0;
+  font-size: var(--cue-text-meta); font-weight: 400;
 }
 /* 狭い左カラム: 行き先を畳み、それでも足りなければ「新しいチャット」も省略する */
 @container (max-width: 180px) {
@@ -1366,18 +1430,18 @@ mark.cue-vs-hl {
   margin-left: 0 !important;
   gap: 0 !important;
 }
+/* プロジェクト見出し直下は通常の行間（2）、次のプロジェクトまで section-gap（純正の pb-1.5 = 6 と次見出しの pt-1 = 4 を差し引く）。
+   見出し行は仮想リストの固定枠（純正 h-7 28 + 6 = 34）に入るため、CUE の見出し（--cue-side-row）の下に枠の余りが残る。
+   見出しの高さは変えられないので、高さを実測するワークツリー側を余りの分だけ引き上げて行間を揃える */
+[data-worktree-id].cue-flat-wt {
+  margin-top: calc(var(--cue-side-row-gap) - (34px - var(--cue-side-row)));
+  padding-bottom: calc(var(--cue-side-section-gap) - 6px - var(--cue-space-xs));
+}
 [data-worktree-id].cue-flat-wt [data-worktree-card-surface] {
+  gap: 0 !important;
   padding-block: 0 !important;
-  padding-left: var(--cue-inset) !important;
+  padding-left: var(--cue-space-sm) !important;
   border-block-width: 0 !important;
-}
-[data-worktree-id].cue-flat-wt :is([data-compact-agent-list], .cue-hist-own, .compact-agent-summary-panel, .compact-agent-expansion-content) {
-  margin-top: 0 !important;
-  padding-top: 0 !important;
-}
-[data-worktree-id].cue-flat-wt :is([data-compact-agent-list], .cue-hist-own, .compact-agent-expansion-content) > .cue-date-sep:is(:first-child, .cue-flat-first) {
-  margin-top: 0;
-  padding-top: var(--cue-gap-row);
 }
 /* 開いているプロジェクト見出し: 展開中は塗らずに文字色だけ昇格（主役は下の会話カード）。
    畳んでいて会話が隠れているときだけ会話行と同じ白カードで現在地を示す */
@@ -1398,36 +1462,36 @@ mark.cue-vs-hl {
 }
 
 /* ---------- 新しいチャットのホーム（中央ペイン全体の入力画面） ----------
-   会話画面と同じ形: 周りは背景（desk）、中は角丸 14 のパネル（左右は 6px）。パネルの中央やや上に見出しと入力カード。
+   会話画面と同じ形: 中はパネルの色。パネルの中央やや上に見出しと入力カード。
    カードは会話の入力欄と同じ質感（--cue-paper ＋ --cue-radius-xl ＋ --cue-shadow-lift-soft）。下の帯のピルは面を持たず、ホバーで薄く塗る */
 :is([data-retained-pane-host], [data-workspace-shell-content], [data-workspace-shell-content] > .relative):has(> .cue-home):not(.absolute, .fixed, .sticky, .relative) { position: relative; }
 .cue-home {
   position: absolute; inset: 0; z-index: 30; box-sizing: border-box;
-  display: flex; padding: 0 var(--cue-panel-side) var(--cue-panel-bottom);
+  display: flex;
   background: var(--cue-desk); color: var(--foreground);
 }
 .cue-home[hidden] { display: none !important; }
 .cue-home-panel {
   flex: 1 1 auto; min-width: 0; min-height: 0; box-sizing: border-box;
   display: flex; flex-direction: column; align-items: center;
-  padding: 32px 0 calc(32px + min(10vh, 96px));   /* 下を多めに取り、見た目の中央をやや上へ */
+  padding: var(--cue-space-2xl) 0 calc(var(--cue-space-2xl) + min(10vh, 3 * var(--cue-space-2xl)));   /* 下を多めに取り、見た目の中央をやや上へ */
   overflow-y: auto; overscroll-behavior: contain;
-  border-radius: var(--cue-radius-xl); background: var(--cue-paper);
+  background: var(--cue-paper);
   container: cue-home / inline-size;
 }
 .cue-home-inner {
-  box-sizing: border-box; width: 100%; max-width: 680px; margin-block: auto;   /* 縦の中央。高さが足りなければ上から並ぶ（切れない） */
-  padding: 0 24px;
+  box-sizing: border-box; width: 100%; max-width: var(--cue-home-w); margin-block: auto;   /* 縦の中央。高さが足りなければ上から並ぶ（切れない） */
+  padding: 0 var(--cue-space-xl);
   transition: opacity var(--cue-dur-swap) var(--cue-ease-out), transform var(--cue-dur-swap) var(--cue-ease-out);
 }
 /* 見出し */
-.cue-home-head { display: flex; align-items: center; justify-content: center; gap: var(--cue-space-md); margin: 0 0 24px; min-width: 0; }
-.cue-home-head-icon { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; }
-.cue-home-head-icon :is(svg, img) { width: 22px; height: 22px; object-fit: contain; }
+.cue-home-head { display: flex; align-items: center; justify-content: center; gap: var(--cue-space-md); margin: 0 0 var(--cue-space-xl); min-width: 0; }
+.cue-home-head-icon { flex: none; width: var(--cue-h-chip); height: var(--cue-h-chip); display: inline-flex; align-items: center; justify-content: center; }
+.cue-home-head-icon :is(svg, img) { width: var(--cue-glyph-lg); height: var(--cue-glyph-lg); object-fit: contain; }
 .cue-home-head-icon[hidden] { display: none !important; }
 .cue-home-title {
   margin: 0; min-width: 0; overflow-wrap: anywhere; text-align: center;
-  font-size: 22px; font-weight: 500; line-height: 1.35; letter-spacing: -0.015em; color: var(--cue-fg-soft);
+  font-size: var(--cue-text-display); font-weight: 500; line-height: calc(var(--cue-text-display) + var(--cue-space-sm)); color: var(--cue-fg-soft);
 }
 /* 入力カード: 会話の入力欄（.native-chat-composer-card）と同じ角丸 14・パネル面・lift-soft。入力中は線を一段濃く */
 .cue-home-card {
@@ -1441,28 +1505,28 @@ mark.cue-vs-hl {
 }
 .cue-home-input {
   display: block; box-sizing: border-box; width: 100%;
-  min-height: calc(2lh + 18px); max-height: 220px;   /* 2 行分から。高さは JS が中身に合わせる */
-  margin: 0; padding: 14px 18px var(--cue-space-xs);
+  min-height: calc(2lh + var(--cue-space-md) + var(--cue-space-xs)); max-height: 220px;   /* 2 行と上下の余白から。高さは JS が中身に合わせる */
+  margin: 0; padding: var(--cue-space-md) calc(var(--cue-space-md) + var(--cue-space-sm)) var(--cue-space-xs);   /* 文字の左は下の帯のピルのアイコン（帯 md ＋ ピル sm）にそろえる */
   border: 0; outline: none; box-shadow: none; background: transparent; resize: none; overflow-y: auto;
   -webkit-appearance: none; appearance: none;
-  font: inherit; font-size: var(--cue-text-title); font-weight: 400; line-height: 1.6; letter-spacing: 0.01em; color: var(--foreground);
+  font: inherit; font-size: var(--cue-text-title); font-weight: 400; line-height: 1.6; letter-spacing: var(--cue-tracking-read); color: var(--foreground);
   field-sizing: content;   /* JS の高さ調整が入る前も、対応ブラウザでは中身に合わせて伸びる */
 }
 .cue-home-input::placeholder { color: var(--cue-fg-faint); opacity: 1; }
 .cue-home-input:disabled { cursor: default; color: var(--cue-fg-muted); }
 /* 下の帯: 左にワークツリー、右にエージェント・モデル・推論・送信。幅が足りなければ右の組が次の段へ */
 .cue-home-bar {
-  display: flex; align-items: center; flex-wrap: wrap; gap: var(--cue-space-xs) var(--cue-inset); min-width: 0;
-  padding: var(--cue-space-sm) var(--cue-inset) var(--cue-inset) var(--cue-space-md); cursor: default;
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--cue-space-xs) var(--cue-space-sm); min-width: 0;
+  padding: var(--cue-space-sm) var(--cue-space-sm) var(--cue-space-sm) var(--cue-space-md); cursor: default;
 }
-.cue-home-bar-left, .cue-home-bar-right { display: flex; align-items: center; gap: var(--cue-gap-row); min-width: 0; }
+.cue-home-bar-left, .cue-home-bar-right { display: flex; align-items: center; gap: var(--cue-space-2xs); min-width: 0; }
 .cue-home-bar-left { flex: 1 1 auto; }
 .cue-home-bar-right { flex: 0 1 auto; margin-left: auto; max-width: 100%; }
 .cue-home-pill {
-  box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0;
-  height: var(--cue-h-icon); margin: 0; padding: 0 var(--cue-inset); border: 0; border-radius: var(--cue-radius-md);
+  box-sizing: border-box; display: inline-flex; align-items: center; gap: var(--cue-space-xs); flex: 0 1 auto; min-width: 0;
+  height: var(--cue-h-icon); margin: 0; padding: 0 var(--cue-space-sm); border: 0; border-radius: var(--cue-radius-md);
   background: transparent; color: var(--cue-fg-muted); cursor: pointer; outline: none;
-  font: inherit; font-size: var(--cue-text-label); font-weight: 400; line-height: normal; letter-spacing: 0.01em; white-space: nowrap;
+  font: inherit; font-size: var(--cue-text-label); font-weight: 400; line-height: var(--cue-line-ui); white-space: nowrap;
   transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease);
 }
 .cue-home-pill[hidden] { display: none !important; }
@@ -1479,7 +1543,7 @@ mark.cue-vs-hl {
 .cue-home-pill[data-cue-home-picker="worktree"] .cue-home-pill-label { max-width: 16em; }
 /* ▾ は CSS で描く（中身は空の span） */
 .cue-home-pill-caret {
-  flex: none; width: 12px; height: 12px; margin-left: -2px; opacity: .55;
+  flex: none; width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); margin-left: calc(-1 * var(--cue-space-2xs)); opacity: .55;
   background: currentColor; -webkit-mask: var(--cue-chev) center / contain no-repeat; mask: var(--cue-chev) center / contain no-repeat;
 }
 /* 送信: 文字があれば前景色の円（ライトは濃い円に白、ダークは明るい円に暗い矢印）。空のまま開く・送信中は控えめに */
@@ -1499,13 +1563,12 @@ mark.cue-vs-hl {
 /* 狭い中央ペイン: 余白と見出しを詰め、名前を短く。さらに狭ければ ▾ とエージェント名を畳む（ロゴは残す） */
 @container cue-home (max-width: 520px) {
   .cue-home-inner { padding: 0 var(--cue-space-lg); }
-  .cue-home-head { margin-bottom: 18px; }
-  .cue-home-title { font-size: 22px; }
+  .cue-home-head { margin-bottom: var(--cue-space-lg); }
   .cue-home-pill-label, .cue-home-pill[data-cue-home-picker="worktree"] .cue-home-pill-label { max-width: 9em; }
 }
 @container cue-home (max-width: 380px) {
   .cue-home-inner { padding: 0 var(--cue-space-md); }
-  .cue-home-pill { padding: 0 var(--cue-space-sm); }
+  .cue-home-pill { padding: 0 var(--cue-space-xs); }
   .cue-home-pill-caret { display: none; }
   .cue-home-pill[data-cue-home-picker="agent"]:has(.cue-home-pill-icon:not([hidden])) .cue-home-pill-label { display: none; }
   .cue-home-pill-label, .cue-home-pill[data-cue-home-picker="worktree"] .cue-home-pill-label { max-width: 6.5em; }
@@ -1547,24 +1610,26 @@ mark.cue-vs-hl {
 .cue-home-pop-action:is(:hover, :focus-visible) { color: var(--foreground); }
 .cue-home-pop-action:is(:hover, :focus-visible) .cue-home-pop-icon { color: var(--foreground); }
 
-/* ホーム画面の仮想タブ: 表示中はタブ列の末尾に置き、アクティブなタブの見た目（パネル色＋ lift）を引き受ける。
-   元のアクティブなタブは、ホーム画面を開いている間だけ普通のタブと同じ見た目に戻す */
-.terminal-tab-strip:has(.cue-home-tab) [data-tab-id][data-active="true"] {
+/* ホーム画面の仮想タブ: 表示中はタブ列の末尾に置き、アクティブなタブの見た目（パネル色）を引き受ける。
+   元のアクティブなタブは、ホーム画面を開いている間だけ普通のタブと同じ見た目に戻す。
+   横断タブも data-tab-id を持ち、純正タブのアクティブの指定（!important）が掛かるので、同じ指定でまとめて戻す */
+:is(.terminal-tab-strip, .cue-gt-strip):has(.cue-home-tab) [data-tab-id][data-active="true"] {
   background: transparent !important; box-shadow: none !important;
   color: var(--cue-fg-muted) !important; font-weight: 400 !important;
 }
-.terminal-tab-strip:has(.cue-home-tab) [data-tab-id][data-active="true"]:hover { background: var(--cue-fill-hover) !important; color: var(--foreground) !important; }
-/* タブ 0 件時は .titlebar 内の #titlebar-tabs に仮想タブを置き、タブあり時と同じ位置・高さ（中心 21.5px・左 6px）に揃える */
+:is(.terminal-tab-strip, .cue-gt-strip):has(.cue-home-tab) [data-tab-id][data-active="true"]:hover { color: var(--foreground) !important; }
+:is(.terminal-tab-strip, .cue-gt-strip):has(.cue-home-tab) [data-tab-id][data-active="true"]:hover::before { background: var(--cue-fill-hover); }
+/* タブ 0 件時は .titlebar 内の #titlebar-tabs に仮想タブを置き、タブあり時と同じ位置・高さ（帯の中央・左はタブ列の内側と同じ）に揃える */
 .titlebar:has(.cue-home-tab) { position: relative; z-index: 35; }
 .titlebar #titlebar-tabs:has(.cue-home-tab) {
-  visibility: visible !important; pointer-events: auto !important;
-  display: flex !important; align-items: center !important; gap: var(--cue-gap-row); padding-inline: var(--cue-space-sm);
+  visibility: visible !important; pointer-events: auto !important; align-self: stretch !important;
+  display: flex !important; align-items: flex-end !important; gap: var(--cue-space-xs); padding-inline: 0 var(--cue-space-sm);
 }
 .cue-home-tab {
-  box-sizing: border-box; flex: 0 1 220px; min-width: 120px; max-width: 220px; height: var(--cue-h-icon);
-  display: inline-flex; align-items: center; gap: var(--cue-space-sm); padding: 0 6px 0 var(--cue-inset);
-  border: 0; border-radius: var(--cue-radius-md); background: var(--cue-paper); box-shadow: var(--cue-shadow-lift);
-  color: var(--foreground); font-size: var(--cue-text-body); font-weight: 500; line-height: normal; letter-spacing: 0.01em;
+  box-sizing: border-box; flex: 0 1 var(--cue-tab-w); min-width: var(--cue-tab-min-w); max-width: var(--cue-tab-w); height: calc(100% - var(--cue-tab-top));
+  display: inline-flex; align-items: center; gap: var(--cue-space-sm); padding: 0 6px var(--cue-tab-foot) 10px;
+  border: 0; border-radius: var(--cue-radius-md) var(--cue-radius-md) 0 0; background: var(--cue-paper); box-shadow: none;
+  color: var(--foreground); font-size: var(--cue-text-label); font-weight: 500; line-height: var(--cue-line-ui);
   -webkit-app-region: no-drag; user-select: none; cursor: default;
   transition: opacity var(--cue-dur-swap) var(--cue-ease-out), background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease);
 }
@@ -1576,11 +1641,11 @@ mark.cue-vs-hl {
 .cue-home-tab-label { flex: 1 1 auto; min-width: 0; overflow-x: clip; overflow-y: visible; text-overflow: ellipsis; white-space: nowrap; }
 .cue-home-tab-close {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 18px; height: 18px; margin: 0; padding: 0; border: 0; border-radius: var(--cue-radius-xs);
+  width: var(--cue-h-close); height: var(--cue-h-close); margin: 0 0 0 calc(-1 * var(--cue-space-xs)); padding: 0; border: 0; border-radius: var(--cue-radius-xs);   /* 題名との間は 4 */
   background: transparent; color: var(--cue-fg-muted); -webkit-app-region: no-drag; cursor: pointer; outline: none;
   transition: background-color var(--cue-ease), color var(--cue-ease);
 }
-.cue-home-tab-close svg { width: 12px; height: 12px; flex: none; stroke-width: 1.75; pointer-events: none; }
+.cue-home-tab-close svg { width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); flex: none; stroke-width: 1.75; pointer-events: none; }
 .cue-home-tab-close:hover { background: var(--cue-fill-press); color: var(--foreground); }
 .cue-home-tab-close:focus-visible { box-shadow: var(--cue-focus); color: var(--foreground); }
 .cue-home-tab[data-busy="true"] .cue-home-tab-close { visibility: hidden; pointer-events: none; }
@@ -1588,8 +1653,8 @@ mark.cue-vs-hl {
 
 /* 10. プロジェクト横断タブバー（enableGlobalTabs） */
 html.cue-global-tabs .titlebar #titlebar-tabs:has(> .cue-gt-bar) {
-  display: flex !important; align-items: center !important; min-width: 0 !important;
-  flex: 1 1 auto !important; overflow: hidden !important; padding-inline: var(--cue-space-sm);
+  display: flex !important; align-items: stretch !important; align-self: stretch !important; min-width: 0 !important;
+  flex: 1 1 auto !important; overflow: hidden !important; padding-inline: 0 !important;
 }
 html.cue-global-tabs .titlebar #titlebar-tabs:has(> .cue-gt-bar) > [data-tab-group-strip-id] {
   display: none !important;
@@ -1598,60 +1663,81 @@ html.cue-global-tabs [data-tab-group-strip-id]:has(> .cue-gt-bar) > :not(.cue-gt
   display: none !important;
 }
 .cue-gt-bar {
-  display: flex; align-items: center; gap: var(--cue-gap-row);
+  display: flex; align-items: flex-end; gap: 0;   /* 末尾タブと ＋ の間は .cue-gt-strip の右 padding（4）でタブ間と揃える */
   min-width: 0; max-width: 100%; height: 100%; flex: 1 1 auto;
-  overflow: hidden; padding-inline: var(--cue-space-sm);
+  overflow: hidden; padding-inline: 0 var(--cue-space-sm);   /* 先頭のタブは帯の左端に付ける */
 }
 .cue-gt-strip {
-  display: flex; align-items: center; gap: var(--cue-gap-row);
+  display: flex; align-items: flex-end; gap: var(--cue-space-xs);
   min-width: 0; max-width: 100%; height: 100%; flex: 0 1 auto;
+  padding-inline: 0 var(--cue-tab-curve);   /* 末尾タブの根元のカーブが横スクロールの切り取りで欠けないように（先頭は左端で描かない） */
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
 }
 .cue-gt-strip::-webkit-scrollbar { display: none; }
 .cue-gt-tab {
-  box-sizing: border-box; flex: 0 1 220px; min-width: 100px; max-width: 220px; height: var(--cue-h-icon);
-  display: inline-flex; align-items: center; gap: var(--cue-space-sm); padding: 0 6px 0 var(--cue-inset);
-  border: 0; border-radius: var(--cue-radius-md); background: transparent;
-  color: var(--cue-fg-muted); font-size: var(--cue-text-body); font-weight: 400; line-height: normal; letter-spacing: 0.01em;
+  box-sizing: border-box; position: relative; flex: 0 1 var(--cue-tab-w); width: var(--cue-tab-w); min-width: var(--cue-tab-min-w); max-width: var(--cue-tab-w); height: calc(100% - var(--cue-tab-top));
+  display: inline-flex; align-items: center; padding-top: 0;   /* 余白・色・文字の大きさはタブ共通の指定 */
+  font-weight: 400; line-height: var(--cue-line-ui);
   -webkit-app-region: no-drag; user-select: none; cursor: pointer; outline: none;
   transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease);
 }
-.cue-gt-tab:hover { background: var(--cue-fill-hover); color: var(--foreground); }
-.cue-gt-tab:focus-visible { box-shadow: var(--cue-focus); color: var(--foreground); }
-.cue-gt-tab[data-active="true"] {
-  background: var(--cue-paper); box-shadow: var(--cue-shadow-lift);
-  color: var(--foreground); font-weight: 500;
-}
-.cue-gt-strip:has(.cue-home-tab) .cue-gt-tab[data-active="true"] {
-  background: transparent; box-shadow: none; color: var(--cue-fg-muted); font-weight: 400;
-}
-.cue-gt-strip:has(.cue-home-tab) .cue-gt-tab[data-active="true"]:hover {
-  background: var(--cue-fill-hover); color: var(--foreground);
-}
+.cue-gt-tab:not([data-active="true"]):focus-visible::before { box-shadow: var(--cue-focus); }
+.cue-gt-tab[data-active="true"]:focus-visible { box-shadow: var(--cue-focus) !important; }   /* アクティブは ::before を根元に使うので箱に輪を付ける */
 .cue-gt-icon {
   flex: none; width: var(--cue-glyph-sm); height: var(--cue-glyph-sm);
   display: inline-flex; align-items: center; justify-content: center; color: var(--cue-fg-muted);
 }
 .cue-gt-icon :is(svg, img) { width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); object-fit: contain; }
-.cue-gt-dot {
-  flex: none; width: 6px; height: 6px; border-radius: 999px; background: var(--cue-fg-muted);
+/* 左パネルと同じく、状態表示はアイコンと同じ幅の枠に置いて題名の位置を保つ。 */
+.cue-gt-status {
+  flex: none; width: var(--cue-glyph-sm); height: var(--cue-glyph-sm);
+  display: inline-flex; align-items: center; justify-content: center;
 }
-.cue-gt-dot[hidden] { display: none; }
-.cue-gt-dot[data-status="working"] { background: #3b82f6; }
-.cue-gt-dot[data-status="unread"] { background: #22c55e; }
-.cue-gt-dot[data-status="failed"], .cue-gt-dot[data-status="interrupted"] { background: #ef4444; }
+.cue-gt-status[hidden],
+.cue-gt-status:not([hidden]) + .cue-gt-icon { display: none; }
+.cue-gt-status .agent-working-spinner {
+  display: block; box-sizing: border-box; width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); border-radius: 999px;
+  border: 1.75px solid color-mix(in oklab, var(--agent-working-text) 25%, transparent); border-top-color: var(--agent-working-text);
+}
+@media (prefers-reduced-motion: reduce) { .cue-gt-status .agent-working-spinner { border-color: var(--agent-working-text); } }
+.cue-gt-status[data-status="unread"] { color: var(--color-amber-500, #f59e0b); }
+.cue-gt-status[data-status="unread"] svg { width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); }
+.cue-gt-status:is([data-status="permission"], [data-status="monitoring"], [data-status="failed"], [data-status="interrupted"], [data-status="unconfirmed"])::before {
+  content: ""; box-sizing: border-box; width: 8px; height: 8px; border-radius: 999px;
+}
+.cue-gt-status[data-status="permission"]::before { background: var(--agent-question); }
+.cue-gt-status[data-status="monitoring"]::before { border: 1.5px solid var(--agent-working-text); }
+.cue-gt-status[data-status="failed"]::before { background: var(--destructive); }
+.cue-gt-status[data-status="interrupted"]::before { border: 1px solid color-mix(in oklab, var(--muted-foreground) 60%, transparent); }
+.cue-gt-status[data-status="unconfirmed"]::before { border: 1px solid var(--color-amber-500, #f59e0b); }
 .cue-gt-title {
-  flex: 1 1 auto; min-width: 0; overflow-x: clip; overflow-y: visible;
+  flex: 1 1 auto; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
 }
 .cue-gt-close {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 18px; height: 18px; margin: 0; padding: 0; border: 0; border-radius: var(--cue-radius-xs);
+  width: var(--cue-h-close); height: var(--cue-h-close); margin: 0 0 0 calc(-1 * var(--cue-space-xs)); padding: 0; border: 0; border-radius: var(--cue-radius-xs);   /* 題名との間は 4 */
   background: transparent; color: var(--cue-fg-muted); -webkit-app-region: no-drag; cursor: pointer; outline: none;
   opacity: 0; transition: opacity var(--cue-ease), background-color var(--cue-ease), color var(--cue-ease);
 }
-.cue-gt-tab:is(:hover, :focus-within, [data-active="true"]) .cue-gt-close { opacity: 1; }
-.cue-gt-close svg { width: 12px; height: 12px; flex: none; stroke-width: 1.75; pointer-events: none; }
+/* 非表示時はボタンと gap を題名の幅から差し引かず、題名側の右余白でタブ右端まで 10（左と同じ）に揃える（箱の padding は変えず縮小幅を均一に保つ）。 */
+.cue-gt-tab:not(:hover, :focus-within, [data-active="true"]) .cue-gt-title,
+.cue-gt-strip:has(> .cue-home-tab) > .cue-gt-tab:not(:hover, :focus-within) .cue-gt-title {
+  padding-right: var(--cue-space-xs);
+}
+.cue-gt-tab:not(:hover, :focus-within, [data-active="true"]) .cue-gt-close,
+.cue-gt-strip:has(> .cue-home-tab) > .cue-gt-tab:not(:hover, :focus-within) .cue-gt-close {
+  position: absolute; right: 6px; pointer-events: none;
+}
+.cue-gt-tab:is(:hover, :focus-within) .cue-gt-close,
+.cue-gt-strip:not(:has(> .cue-home-tab)) > .cue-gt-tab[data-active="true"] .cue-gt-close { opacity: 1; }
+.cue-gt-close svg { width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); flex: none; stroke-width: 1.75; pointer-events: none; }
+/* ピン留めは純正と同じく閉じるボタンの位置にピンを常に出し、ボタンに乗ったときだけ × に替える */
+.cue-gt-close .cue-gt-pin,
+.cue-gt-tab[data-pinned="true"] .cue-gt-close:not(:hover, :focus-visible) svg:not(.cue-gt-pin) { display: none; }
+.cue-gt-tab[data-pinned="true"] .cue-gt-close:not(:hover, :focus-visible) .cue-gt-pin { display: block; }
+.cue-gt-strip > .cue-gt-tab[role="tab"][data-pinned="true"] .cue-gt-close { position: static; opacity: 1; pointer-events: auto; }   /* ホーム疑似タブ表示中の隠す指定（0,5,0）より後に置いて勝たせる */
+.cue-gt-strip > .cue-gt-tab[role="tab"][data-pinned="true"] .cue-gt-title { padding-right: 0; }
 .cue-gt-close:hover { background: var(--cue-fill-press); color: var(--foreground); }
 .cue-gt-close:focus-visible { box-shadow: var(--cue-focus); color: var(--foreground); opacity: 1; }
 .cue-gt-add {
@@ -1662,9 +1748,50 @@ html.cue-global-tabs [data-tab-group-strip-id]:has(> .cue-gt-bar) > :not(.cue-gt
   transition: background-color var(--cue-ease), color var(--cue-ease);
 }
 .cue-gt-add[hidden] { display: none; }
+.cue-gt-add { align-self: center; }   /* タブは下端まで、＋は帯の中央 */
 .cue-gt-add:hover { background: var(--cue-fill-hover); color: var(--foreground); }
 .cue-gt-add:focus-visible { box-shadow: var(--cue-focus); color: var(--foreground); }
 @media (forced-colors: active) { .cue-gt-tab[data-active="true"] { outline: 1px solid Highlight; } }
+/* 純正タブと同じ付属物: 未読の薄い面、題名の後ろの色の点、名前変更の入力欄 */
+.cue-gt-unread { position: absolute; inset: 0; border-radius: inherit; background: color-mix(in oklab, var(--color-annotation-highlight, #f59e0b) 10%, transparent); pointer-events: none; }
+.cue-gt-unread[hidden], .cue-gt-color[hidden] { display: none; }
+.cue-gt-color { flex: none; width: 8px; height: 8px; margin-inline: var(--cue-space-2xs) var(--cue-space-xs); border-radius: 999px; }
+.cue-gt-renaming .cue-gt-title, .cue-gt-renaming .cue-gt-color { display: none; }
+.cue-gt-rename {
+  flex: 1 1 auto; min-width: 0; height: 20px; margin: 0; padding: 0 var(--cue-space-xs);
+  font: inherit; color: var(--foreground); background: var(--background); border: 1px solid var(--ring, var(--cue-hair)); border-radius: var(--cue-radius-xs); outline: none;
+}
+.cue-gt-tab.cue-gt-dragging { z-index: 2; cursor: grabbing; transition: none; }
+.cue-gt-tab.cue-menu-open:not([data-active="true"])::before { background: var(--cue-fill-hover); }
+/* ホバーカード（純正の tab-preview）: 題名が切れているときだけ下に出す */
+.cue-gt-hovercard {
+  position: fixed; z-index: 2147483000; box-sizing: border-box; width: 256px; max-width: calc(100vw - 1rem); padding: var(--cue-space-md);
+  display: flex; flex-direction: column; gap: var(--cue-space-sm);
+  font-size: var(--cue-text-label); line-height: var(--cue-line-ui); text-align: left; pointer-events: none;
+  color: var(--popover-foreground); background: var(--popover); border: 1px solid var(--border); border-radius: var(--radius-md, 8px);
+  box-shadow: var(--shadow-floating, var(--uir-menu-elevation));
+}
+@starting-style { .cue-gt-hovercard { opacity: 0; } }
+.cue-gt-hovercard { transition: opacity var(--cue-ease); }
+.cue-gt-hovercard-title { font-weight: 500; overflow-wrap: anywhere; }
+.cue-gt-hovercard-program { display: flex; align-items: center; gap: var(--cue-space-sm); color: var(--muted-foreground); }
+.cue-gt-hovercard-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; }
+.cue-gt-hovercard-icon :is(svg, img) { width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); }
+/* 右クリックメニュー: ショートカット表示・使えない項目・タブの色（純正の Tab Color 欄） */
+.cue-ctx-kbd { margin-left: auto; padding-left: var(--cue-space-md); font: inherit; font-size: var(--cue-text-label); letter-spacing: .1em; color: var(--muted-foreground); }
+.cue-ctx-item:disabled { opacity: .4; pointer-events: none; }
+.cue-gt-colors { padding: 6px 10px 4px; }
+.cue-gt-colors-head { display: flex; align-items: center; justify-content: space-between; gap: var(--cue-space-sm); margin-bottom: var(--cue-space-xs); font-size: var(--cue-text-meta); }
+.cue-gt-colors-head > :first-child { font-weight: 600; color: var(--muted-foreground); }
+.cue-gt-colors-head > :last-child { font-weight: 500; color: color-mix(in oklab, var(--popover-foreground) 90%, transparent); }
+.cue-gt-swatches { display: flex; align-items: center; gap: var(--cue-space-sm); height: 26px; }
+.cue-gt-swatch {
+  position: relative; flex: none; width: 16px; height: 16px; padding: 0; border-radius: 999px; cursor: default;
+  border: 1px solid color-mix(in oklab, var(--foreground) 15%, transparent); background: transparent; outline: none;
+}
+.cue-gt-swatch[data-empty="true"]::before { content: ""; position: absolute; left: 50%; top: 50%; width: 12px; height: 1px; background: color-mix(in oklab, var(--muted-foreground) 80%, transparent); transform: translate(-50%, -50%) rotate(45deg); }
+.cue-gt-swatch:is(:hover, :focus-visible) { box-shadow: 0 0 0 2px var(--popover), 0 0 0 3px color-mix(in oklab, var(--foreground) 35%, transparent); }
+.cue-gt-swatch[data-selected="true"] { box-shadow: 0 0 0 2px var(--popover), 0 0 0 3px var(--foreground); }
 
 /* ---------- モーション（軽快セット: CSS だけ） ----------
    出るときは速く出て柔らかく止まる（--cue-ease-out）。動かすのは opacity と transform だけで、高さ・幅・余白は動かさない。

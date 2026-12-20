@@ -34,8 +34,7 @@ export function publishModule(dir, srcDir = SRC_DIR) {
     priority: 20,
     requires: { 'ui-runtime': '^1.6.0' },
     scripts: ['chat-ui-enhance.js'],
-    styles: ['chat-ui-enhance.css'],
-  })
+    styles: ['chat-ui-enhance.css'],  })
 }
 
 export function unpublishModule(dir) {
@@ -80,25 +79,51 @@ export function findHistoryOpenerChunk(dir) {
 }
 
 export function listOrchestrationWorkerSessionIds(options = {}) {
-  let db
+  let db, domain
   try {
     const DatabaseSync = process.getBuiltinModule?.('node:sqlite')?.DatabaseSync
     const dbPath = options.dbPath ?? orchestrationDbPath()
     if (!DatabaseSync || !fs.existsSync(dbPath)) return { ok: false, sessionIds: [] }
     db = new DatabaseSync(dbPath, { readOnly: true })
-    const rows = db.prepare(`SELECT DISTINCT process_incarnation, pane_key FROM worker_terminal_resources
-      WHERE process_incarnation LIKE 'structured:%' OR pane_key LIKE 'structured-agent-session-%'`).all()
+    const rows = db.prepare(`SELECT process_incarnation, pane_key, worktree_id, release_state,
+      unixepoch(release_completed_at) * 1000 AS releasedAt FROM worker_terminal_resources
+      WHERE process_incarnation LIKE 'structured:%' OR pane_key LIKE 'structured-agent-session-%'
+      ORDER BY created_at, id`).all()
     const sessionIds = new Set()
-    for (const { process_incarnation, pane_key } of rows) {
+    const latest = new Map()
+    for (const row of rows) {
+      const { process_incarnation, pane_key } = row
       const fromProcess = /^structured:([^:\s]+)$/.exec(process_incarnation)?.[1]
       const fromPane = /^structured-agent-session-([^:\s]+):/.exec(pane_key)?.[1]
       if (fromProcess) sessionIds.add(fromProcess)
       if (fromPane) sessionIds.add(fromPane)
+      if (fromProcess && fromPane && fromProcess !== fromPane) continue
+      if (fromProcess || fromPane) latest.set(fromProcess || fromPane, row)
     }
-    return { ok: true, sessionIds: [...sessionIds] }
+    const released = []
+    if ([...latest.values()].some(row => row.release_state === 'released')) {
+      domain = new DatabaseSync(path.join(path.dirname(dbPath), 'agent-session-domain.db'), { readOnly: true })
+      // Only metadata for surviving sessions. Never recreate deleted chats from archived transcripts.
+      const read = domain.prepare(`SELECT
+        json_extract(record_json,'$.location.workspaceId') AS wid,
+        json_extract(record_json,'$.location.executionHostId') AS hostId,
+        json_extract(record_json,'$.conversationName') AS title,
+        json_extract(record_json,'$.provider') AS agent,
+        json_extract(record_json,'$.updatedAt') AS at,
+        json_extract(record_json,'$.reopenedAt') AS reopenedAt
+        FROM agent_session_records WHERE session_id = ?`)
+      for (const [id, row] of latest) {
+        if (row.release_state !== 'released' || !row.releasedAt || !row.worktree_id) continue
+        const meta = read.get(id)
+        if (!meta || meta.wid !== row.worktree_id) continue
+        released.push({ id, ...meta, releasedAt: row.releasedAt })
+      }
+    }
+    return { ok: true, sessionIds: [...sessionIds], released }
   } catch {
     return { ok: false, sessionIds: [] }
   } finally {
+    try { domain?.close() } catch {}
     try { db?.close() } catch {}
   }
 }
@@ -348,6 +373,21 @@ export function checkOrcaCompat(dir, options = {}) {
   return { ok: remaining.size === 0, skipped: false, fingerprint, missing: [...remaining] }
 }
 
+export function missingUiDependencies(dir) {
+  const root = path.join(dir, 'ui-module-loader')
+  const missing = []
+  try {
+    if (!fs.readFileSync(indexPath(dir), 'utf8').includes('data-uml="1"') ||
+        !fs.existsSync(path.join(root, 'loader.js')) ||
+        !fs.existsSync(path.join(root, 'registry.js'))) missing.push('UI Module Loader')
+  } catch { missing.push('UI Module Loader') }
+  const runtime = path.join(root, 'modules', 'tomate045.ui-runtime')
+  if (['module.json', 'runtime.js', 'runtime.css'].some(name => !fs.existsSync(path.join(runtime, name)))) {
+    missing.push('UI Runtime')
+  }
+  return missing
+}
+
 export default async function activate(orca) {
   orca.hooks.on('workspace.create.before', (event, next) => handleWorktreeCreateBefore(orca, event, next))
   orca.commands.register('toggle-project-worktrees', async () => {
@@ -366,7 +406,9 @@ export default async function activate(orca) {
     if (args?.op === 'resolve-history-opener') return findHistoryOpenerChunk(orcaDir())
     return args?.op === 'list-worker-sessions' ? listOrchestrationWorkerSessionIds(args) : searchCjkSessions(args)
   })
-  orca.commands.register('dismiss-notice', () => orca.host.call('statusBar.update', { id: 'notice', visible: false }).catch(() => {}))
+  orca.commands.register('dismiss-notice', () => {
+    return orca.host.call('statusBar.update', { id: 'notice', visible: false }).catch(() => {})
+  })
   let result = 'skipped', copied = false, restoreStatus = null, autoRestore = true
   let compat = { ok: true, skipped: true, fingerprint: '', missing: [] }
   try {
@@ -379,7 +421,7 @@ export default async function activate(orca) {
     } else {
       publishModule(dir)
       copied = true
-      result = 'ok'
+      result = 'published'
       if (compat.ok && !compat.skipped && compat.fingerprint) {
         await orca.storage?.set?.(COMPAT_FINGERPRINT_KEY, compat.fingerprint).catch(() => {})
       }
@@ -413,7 +455,7 @@ export default async function activate(orca) {
         msg(`理由: ${restoreStatus} / 未検出: ${missingList}。クリックで閉じる`,
           `Reason: ${restoreStatus} / Missing: ${missingList}. Click to dismiss`))
     }
-  } else if (result !== 'ok') {
+  } else if (!copied) {
     await showNotice(orca, msg('Chat UI Enhance: 入れられませんでした', 'Chat UI Enhance: Could not apply'),
       msg(`理由: ${result}。Orca を管理者権限が必要な場所に入れている場合は、ユーザー用の場所に入れ直してください。クリックで閉じる`,
         `Reason: ${result}. If Orca is installed in a location requiring admin rights, reinstall it in a user folder. Click to dismiss`))

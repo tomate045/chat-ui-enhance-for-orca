@@ -10,6 +10,8 @@ export default function mountSearch({
   watchMountedTargets,
   uiLang,
   t,
+  agentIcon,
+  sessionActivityAt,
 }) {
   // 8. 左カラムのセッション検索に SQLite の部分一致を加える。
   whenReady(() => {
@@ -159,6 +161,7 @@ export default function mountSearch({
         prior.filePath ||= hit.filePath
         prior.resumeCommand ||= hit.resumeCommand
         prior.updatedAt ||= hit.updatedAt
+        prior.previewMessages ||= hit.previewMessages
         prior.title ||= hit.title
         prior.cwd ||= hit.cwd
         prior.branch ||= hit.branch
@@ -173,7 +176,7 @@ export default function mountSearch({
         return (terms.every((term) => title.includes(term.toLowerCase())) ? 4 : 0) +
           (hit.fromNative && hit.fromSqlite ? 2 : 0) + (hit.fromSqlite && (hit.sqliteScore ?? hit.score) === 2 ? 1 : 0)
       }
-      const time = (hit) => new Date(hit.updatedAt).getTime() || 0
+      const time = sessionActivityAt
       return merged.sort((a, b) => rank(b) - rank(a) || time(b) - time(a))
     }
     const highlight = (parent, text, terms) => {
@@ -191,8 +194,8 @@ export default function mountSearch({
       parent.append(document.createTextNode(text.slice(offset)))
     }
     const agentNames = new Map([
-      ['codex', ['Cx', 'Codex']], ['claude', ['Cl', 'Claude']], ['antigravity', ['Ag', 'Antigravity']],
-      ['antigravity-ide', ['Ag', 'Antigravity IDE']], ['opencode', ['OC', 'OpenCode']],
+      ['codex', 'Codex'], ['claude', 'Claude'], ['antigravity', 'Antigravity'],
+      ['antigravity-ide', 'Antigravity IDE'], ['opencode', 'OpenCode'], ['opencode2', 'OpenCode'], ['pi', 'Pi'],
     ])
 
     let mount, watcher, observedStore, unsubscribeStore
@@ -297,14 +300,18 @@ export default function mountSearch({
         const key = JSON.stringify(scopePaths)
         const now = Date.now()
         if (listCache?.key === key && listCache.expires > now) return listCache.promise
-        const promise = Promise.resolve().then(() => window.api?.aiVault?.listSessions?.({
+        const entry = { key, expires: now + 15000, promise: null }
+        entry.promise = Promise.resolve().then(() => window.api?.aiVault?.listSessions?.({
           limit: 500, scopePaths, includeAntigravityIdeSessions: false, executionHostScope: localHost,
           ...(scopePaths.length ? { scopeOnly: true } : {}),
-        })).then((reply) => (reply?.sessions || []).filter((entry) => entry.structuredSession).map((entry) => ({
-          ...entry, sessionId: entry.sessionId || entry.structuredSession.sessionId,
-        }))).catch(() => [])
-        listCache = { key, expires: now + 15000, promise }
-        return promise
+        })).then((reply) => (reply?.sessions || []).filter((item) => item.structuredSession).map((item) => ({
+          ...item, sessionId: item.sessionId || item.structuredSession.sessionId,
+        }))).catch(() => {
+          if (listCache === entry) listCache = null
+          return []
+        })
+        listCache = entry
+        return entry.promise
       }
       const openHit = async (hit) => {
         if (!hit || !active || opening) return
@@ -384,14 +391,15 @@ export default function mountSearch({
           row.setAttribute('aria-selected', 'false')
           const top = append(row, 'div', 'cue-vs-row-top')
           const agent = String(hit.agent || '')
-          const [shortName, name] = agentNames.get(agent) || [agent.slice(0, 2), agent]
-          const badge = append(top, 'span', 'cue-vs-agent', shortName)
+          const name = agentNames.get(agent) || agent
+          const badge = append(top, 'span', 'cue-vs-agent')
+          agentIcon(badge, agent)
           badge.title = name
           badge.setAttribute('aria-label', name)
           const title = hit.title || hit.sessionId || t('無題のセッション', 'Untitled session')
           append(top, 'span', 'cue-vs-title', title).title = title
-          const date = new Date(hit.updatedAt)
-          append(top, 'span', 'cue-vs-time', hit.updatedAt && Number.isFinite(date.getTime()) ? formatDate(date) : '')
+          const at = sessionActivityAt(hit)
+          append(top, 'span', 'cue-vs-time', at ? formatDate(new Date(at)) : '')
           if (typeof hit.snippet === 'string' && hit.snippet) {
             highlight(append(row, 'div', 'cue-vs-snippet'), hit.snippet, terms)
           }
@@ -452,6 +460,7 @@ export default function mountSearch({
         }
       }
       resources.listen(input, 'input', (event) => {
+        clear.hidden = input.value.length === 0
         if (!composing && !event.isComposing) updateSearch(180)
       }, { signal })
       resources.listen(input, 'compositionstart', () => { composing = true }, { signal })
