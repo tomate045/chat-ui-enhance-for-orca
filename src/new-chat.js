@@ -702,18 +702,18 @@ export default function mountNewChat({
       }
       if (!entries.length) return
       const element = document.createElement('div')
-      element.className = 'cue-ctx cue-home-pop'
+      element.className = 'uir-menu uir-context cue-ctx cue-home-pop'
       element.setAttribute('role', 'menu')
       const items = entries.map((entry, index) => {
         if (entry.action && workspaceCount && index === workspaceCount) {
           const separator = document.createElement('div')
-          separator.className = 'cue-ctx-sep cue-home-pop-sep'
+          separator.className = 'uir-menu-separator cue-home-pop-sep'
           separator.setAttribute('role', 'separator')
           element.append(separator)
         }
         const item = document.createElement('button')
         item.type = 'button'
-        item.className = 'cue-ctx-item cue-home-pop-item'
+        item.className = 'uir-menu-item cue-ctx-item cue-home-pop-item'
         item.tabIndex = -1
         item.innerHTML = '<span class="cue-home-pop-icon" aria-hidden="true" hidden></span><span class="cue-home-pop-name"></span>'
         if (entry.action) {
@@ -738,13 +738,18 @@ export default function mountNewChat({
         return item
       })
       const onChoice = (event) => choose(items.indexOf(event.target.closest('.cue-home-pop-item')))
-      resources.listen(element, 'click', onChoice)
+      element.addEventListener('click', onChoice)
       menu = { element, button, items, entries, kind, onChoice }
       button.setAttribute('aria-expanded', 'true')
       document.body.append(element)
       const rect = button.getBoundingClientRect()
       element.style.left = Math.max(4, Math.min(rect.left, innerWidth - element.offsetWidth - 4)) + 'px'
-      element.style.top = Math.max(4, Math.min(rect.bottom + 4, innerHeight - element.offsetHeight - 4)) + 'px'
+      const below = rect.bottom + 4
+      const above = rect.top - element.offsetHeight - 4
+      const top = (below + element.offsetHeight <= innerHeight - 4 || above < 4)
+        ? Math.max(4, Math.min(below, innerHeight - element.offsetHeight - 4))
+        : above
+      element.style.top = top + 'px'
       ;(items[entries.findIndex((entry) => !entry.action && entry.value === selected)] || items[0]).focus({ preventScroll: true })
     }
     const homePane = () =>
@@ -1156,22 +1161,26 @@ export default function mountNewChat({
         const group = home ? (home.root.isConnected ? home.root.closest(homeGroupSelector) ?? home.root.parentElement : homePane()) : false
         const rawStrip = (home || quickMode) ? (group?.querySelector?.(tabStripSelector) ?? document.querySelector(tabStripSelector)) : false
         const strip = rawStrip ? (!group?.contains?.(rawStrip) ? rawStrip : false) : rawStrip
+        const rawGlobalStrip = home ? document.querySelector(globalTabStripSelector) : false
+        const globalStrip = rawGlobalStrip ? (!group?.contains?.(rawGlobalStrip) ? rawGlobalStrip : false) : rawGlobalStrip
         const rawTitlebar = home ? document.querySelector('.titlebar') : false
         const titlebar = rawTitlebar ? (!group?.contains?.(rawTitlebar) ? rawTitlebar : false) : rawTitlebar
         return [
           document.querySelector(shellSelector),
           group,
           strip,
+          globalStrip,
           titlebar,
         ]
-      }, `${shellSelector}, ${paneHostSelector}, ${tabStripSelector}, .titlebar, ${titlebarTabsSelector}`, { childList: true, subtree: true, attributes: true,
+      }, `${shellSelector}, ${paneHostSelector}, ${tabStripSelector}, ${globalTabStripSelector}, .cue-gt-bar, .titlebar, ${titlebarTabsSelector}`, { childList: true, subtree: true, attributes: true,
         attributeFilter: ['aria-current', 'data-worktree-id', 'data-agent-icon', 'data-sidebar-content-shell', 'data-index', 'data-repo-header-id', 'data-worktree-virtual-row-key'],
       }, (records) => {
         const relevant = records.filter(({ target }) => !isLiveOutput(target))
         if (affectsSelector(relevant, shellSelector) ||
             ((quickMode || home) && affectsSelector(relevant, '[data-agent-icon]')) ||
             (home && (!home.root.isConnected || !home.tab.isConnected || affectsSelector(relevant, paneHostSelector, false) ||
-              affectsSelector(relevant, tabStripSelector) || affectsSelector(relevant, '.titlebar') ||
+              affectsSelector(relevant, tabStripSelector) || affectsSelector(relevant, globalTabStripSelector) ||
+              affectsSelector(relevant, '.cue-gt-bar') || affectsSelector(relevant, '.titlebar') ||
               affectsSelector(relevant, titlebarTabsSelector)))) schedule()
       }, schedule)
       void ensureAdapter(signal)

@@ -687,7 +687,7 @@ function mountEdit({
           btn.setAttribute('aria-label', label)
           btn.title = label
           btn.innerHTML = PENCIL
-          resources.listen(btn, 'click', (e) => {
+          btn.addEventListener('click', (e) => {
             e.preventDefault(); e.stopPropagation()
             const item = btn.closest(ITEM)
             if (item) startEdit(item)
@@ -922,7 +922,6 @@ function mountHistory({
     const normalizeWorkspaceId = (id) => typeof id === 'string' ? id.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : ''
     const sameWorkspaceId = (a, b) => a === b || (Boolean(a && b) && normalizeWorkspaceId(a) === normalizeWorkspaceId(b))
     const recentClosedByWt = new Map() // wid -> Map(sid -> { session, expiresAt })
-    const checkingClosed = new Map()
     const knownOpenByTabId = new Map() // tabId -> { sid, wid, title, agent, hostId }
     const recordClosedTabs = (currentTabs) => {
       const now = Date.now()
@@ -932,11 +931,7 @@ function mountHistory({
         knownOpenByTabId.delete(tabId)
         if (!prev?.wid || !prev?.sid) continue
         closedAny = true
-        // A close can arrive before the next orchestration snapshot. Hold both
-        // cached Vault rows and temporary rows until a post-close lookup finishes.
-        if (typeof window.api?.plugins?.invokeCommand === 'function' && !workerSessionIds.has(prev.sid)) {
-          checkingClosed.set(prev.sid, {})
-        }
+        if (workerSessionIds.has(prev.sid)) continue
         const existing = sessionsByWt.get(prev.wid)
         if (existing?.some((s) => s.id === prev.sid)) continue
         if (!prev.title) continue
@@ -993,29 +988,46 @@ function mountHistory({
     const historyActive = () => historyReady && !historyStopped && pref('enableLeftHistory')
     let fetching = false, again = false
     const WORKER_KEY = 'cue:worker-session-ids'
+    const WORKER_MAX = 500
     const savedWorkers = store.get(WORKER_KEY, [])
-    const workerSessionIds = new Set(Array.isArray(savedWorkers) ? savedWorkers.filter(id => typeof id === 'string') : [])
+    const workerSessionIds = new Set(Array.isArray(savedWorkers) ? savedWorkers.filter(id => typeof id === 'string').slice(-WORKER_MAX) : [])
     let workerMisses = 0
     const worktreeIds = () => [...new Set([...document.querySelectorAll(WT_SEL)].map((e) => e.dataset.worktreeId))]
     const refreshWorkerSessions = async (isCurrent) => {
-      const pending = new Map(checkingClosed)
       const result = await invokeWorker({ op: 'list-worker-sessions' }, isCurrent)
-      if (!isCurrent()) return false
+      if (!isCurrent()) return { ok: false, added: false }
+      let added = false
       if (result?.ok && Array.isArray(result.sessionIds)) {
         workerMisses = 0
-        const size = workerSessionIds.size
-        for (const id of result.sessionIds) if (typeof id === 'string' && id) workerSessionIds.add(id)
-        if (workerSessionIds.size !== size) store.set(WORKER_KEY, [...workerSessionIds])
+        for (const id of result.sessionIds) {
+          if (typeof id === 'string' && id && !workerSessionIds.has(id)) {
+            workerSessionIds.add(id)
+            added = true
+          }
+        }
+        if (workerSessionIds.size > WORKER_MAX) {
+          const trimmed = [...workerSessionIds].slice(-WORKER_MAX)
+          workerSessionIds.clear()
+          for (const id of trimmed) workerSessionIds.add(id)
+        }
+        if (added || (Array.isArray(savedWorkers) && savedWorkers.length > WORKER_MAX)) {
+          store.set(WORKER_KEY, [...workerSessionIds])
+        }
+        if (added) {
+          for (const [wid, bucket] of recentClosedByWt) {
+            for (const sid of bucket.keys()) if (workerSessionIds.has(sid)) bucket.delete(sid)
+            if (!bucket.size) recentClosedByWt.delete(wid)
+          }
+        }
       } else if (typeof window.api?.plugins?.invokeCommand === 'function') {
         workerMisses++
         if (workerMisses <= 3) scheduleFetch(250 * 2 ** (workerMisses - 1))
         // Keep the last list on a cold-start failure. A prolonged IPC outage
         // must not permanently disable ordinary history.
-        if (workerMisses === 1 && !workerSessionIds.size) return false
-        if (workerMisses <= 3) return true
+        if (workerMisses === 1 && !workerSessionIds.size) return { ok: false, added: false }
+        if (workerMisses <= 3) return { ok: true, added: false }
       }
-      for (const [id, token] of pending) if (checkingClosed.get(id) === token) checkingClosed.delete(id)
-      return true
+      return { ok: true, added }
     }
     const fetchAll = async () => {
       const api = window.api?.aiVault
@@ -1025,7 +1037,9 @@ function mountHistory({
       const isCurrent = () => historyActive() && generation === historyGeneration
       fetching = true; again = false
       try {
-        if (!await refreshWorkerSessions(isCurrent)) return
+        const workers = await refreshWorkerSessions(isCurrent)
+        if (!workers.ok) return
+        if (workers.added && isCurrent()) render()
         const targets = worktreeIds().map((id) => ({ id, path: wtPath(id) })).filter((item) => item.path)
         let cursor = 0
         const worker = async () => {
@@ -1361,14 +1375,14 @@ function mountHistory({
           box = p.box
           if (box) box.querySelectorAll(':scope > .cue-closed-row, :scope > .cue-date-sep').forEach((r) => { if (!sessions) r.remove() })
           orcaList.querySelectorAll('.cue-closed-row, .cue-date-sep').forEach((r) => { if (r.parentElement !== box) r.remove() })
-        } else if (sessions && sessions.length) {
+        } else if (sessions && sessions.some((s) => !workerSessionIds.has(s.id))) {
           if (!own) {
             const head = wt.querySelector('[data-worktree-card-hover-trigger]')
             own = document.createElement('div')
             own.className = 'cue-hist-own flex flex-col gap-0.5 -mt-1'
             own.setAttribute('role', 'tree')
             // Orca の一覧と同じく、押したときに見出し（ワークツリーの選択・ドラッグ）へ伝わらないようにする
-            for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick']) resources.listen(own, ev, (e) => e.stopPropagation())
+            for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick']) own.addEventListener(ev, (e) => e.stopPropagation())
             ;((head && head.parentElement) || wt).appendChild(own)
           }
           const ownHidden = isFlat ? false : folded.has(wid)
@@ -1386,7 +1400,7 @@ function mountHistory({
             toggle = document.createElement('button')
             toggle.type = 'button'
             toggle.className = 'cue-fold-toggle'
-            for (const ev of ['pointerdown', 'mousedown', 'dblclick']) resources.listen(toggle, ev, ev => ev.stopPropagation())
+            for (const ev of ['pointerdown', 'mousedown', 'dblclick']) toggle.addEventListener(ev, ev => ev.stopPropagation())
           }
           if (title && !title.closest('button, a') && title.parentElement === head) {
             if (title.nextElementSibling !== toggle) title.after(toggle)
@@ -1434,7 +1448,7 @@ function mountHistory({
         const activeSessions = []
         const archivedSessions = []
         for (const s of sessions) {
-          if (workerSessionIds.has(s.id) || (checkingClosed.has(s.id) && !openIds.has(s.id))) continue
+          if (workerSessionIds.has(s.id)) continue
           const ak = archiveKey(wid, s.id)
           if (archivedSet.has(ak)) {
             if (!openIds.has(s.id)) justArchived.delete(ak)
@@ -1716,7 +1730,7 @@ function mountHistory({
       const wt = row.closest(WT_SEL)
       if (!wt) return null
       const wid = wt.getAttribute('data-worktree-id')
-      const list = sessionsByWt.get(wid) || []
+      const list = sessionsForWt(wid) || []
       const findUnique = (id) => {
         const matches = list.filter((x) => x.id === id)
         return matches.length === 1 ? matches[0] : null
@@ -1742,10 +1756,10 @@ function mountHistory({
         resolve(v)
       }
       cancelModal = () => done(false)
-      resources.listen(wrap, 'mousedown', (e) => { if (e.target === wrap) done(false) })
-      resources.listen(wrap.querySelector('.cue-confirm-cancel'), 'click', () => done(false))
-      resources.listen(wrap.querySelector('.cue-confirm-ok'), 'click', () => done(true))
-      resources.listen(document, 'keydown', key, true)
+      wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) done(false) })
+      wrap.querySelector('.cue-confirm-cancel').addEventListener('click', () => done(false))
+      wrap.querySelector('.cue-confirm-ok').addEventListener('click', () => done(true))
+      document.addEventListener('keydown', key, true)
       document.body.appendChild(wrap)
       wrap.querySelector('.cue-confirm-cancel').focus()
     })
@@ -1790,10 +1804,10 @@ function mountHistory({
         done(next)
       }
       cancelModal = () => done(null)
-      resources.listen(wrap, 'mousedown', (e) => { if (e.target === wrap) done(null) })
-      resources.listen(wrap.querySelector('.cue-confirm-cancel'), 'click', () => done(null))
-      resources.listen(wrap.querySelector('.cue-rename-ok'), 'click', submit)
-      resources.listen(document, 'keydown', key, true)
+      wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) done(null) })
+      wrap.querySelector('.cue-confirm-cancel').addEventListener('click', () => done(null))
+      wrap.querySelector('.cue-rename-ok').addEventListener('click', submit)
+      document.addEventListener('keydown', key, true)
       document.body.appendChild(wrap)
       input.focus()
       input.select()
@@ -1880,7 +1894,7 @@ function mountHistory({
         e.preventDefault(); e.stopPropagation()
         const wt = closed.closest(WT_SEL)
         const wid = wt && wt.getAttribute('data-worktree-id')
-        const s = (sessionsByWt.get(wid) || []).find((x) => x.id === closed.dataset.session)
+        const s = (sessionsForWt(wid) || []).find((x) => x.id === closed.dataset.session)
         if (s) {
           reopen(s, wid)
         }
@@ -1915,7 +1929,7 @@ function mountHistory({
         wrap = document.createElement('span')
         wrap.className = 'cue-row-actions'
         for (const ev of ['pointerdown', 'mousedown', 'dblclick']) {
-          resources.listen(wrap, ev, (e) => { e.stopPropagation() })
+          wrap.addEventListener(ev, (e) => { e.stopPropagation() })
         }
         row.appendChild(wrap)
       }
@@ -1958,10 +1972,10 @@ function mountHistory({
       const m = document.createElement('div'); m.className = 'cue-ctx cue-history-menu'; m.setAttribute('role', 'menu')
       const menuItem = (cls, iconSvg, label, onRun) => {
         const b = document.createElement('button')
-        b.type = 'button'; b.className = 'cue-ctx-item ' + cls; b.setAttribute('role', 'menuitem')
+        b.type = 'button'; b.className = 'uir-menu-item cue-ctx-item ' + cls; b.setAttribute('role', 'menuitem')
         b.innerHTML = iconSvg + '<span></span>'
         b.lastChild.textContent = label
-        resources.listen(b, 'click', () => { closeMenu(true); onRun() })
+        b.addEventListener('click', () => { closeMenu(true); onRun() })
         return b
       }
       const archived = !!(wid && !openTabId && isArchived(wid, s.id))
@@ -1998,20 +2012,24 @@ function mountHistory({
         rename.push(menuItem('cue-ctx-rename', PENCIL_ICON, t('タイトルを変更', 'Rename'), () => renameSessionItem(s)))
       }
       if (orca.deleteSession && s.hostId) {
-        deleteItems.push(menuItem('cue-ctx-danger', TRASH, t('この会話を削除', 'Delete chat'), () => removeSession(s)))
+        deleteItems.push(menuItem('cue-ctx-danger uir-danger', TRASH, t('この会話を削除', 'Delete chat'), () => removeSession(s)))
       }
       const groups = [primaryActions, closeAndArchive, rename, deleteItems]
       if (!groups.some(group => group.length)) return
       menuAnchorRow = row || null
       menuAnchorRow?.classList.add('cue-menu-open')
       contextHandle = window.UIRuntime.ui.openContextMenu({
-        x, y, menu: m, groups, exit: exitAnimation, separatorClass: 'cue-ctx-sep', trigger: returnFocusEl,
+        x, y, menu: m, groups, exit: exitAnimation, trigger: returnFocusEl,
         onClose() {
           contextHandle = null
           menuAnchorRow?.classList.remove('cue-menu-open')
           menuAnchorRow = null
         },
-      })
+      }) || null
+      if (!contextHandle) {
+        menuAnchorRow?.classList.remove('cue-menu-open')
+        menuAnchorRow = null
+      }
     }
     const cancelContext = () => { closeMenu() }
     const onContext = (e) => {
@@ -2103,6 +2121,19 @@ function mountHistory({
     }
     let unsubStore, slowTimer, sidebarObserver
     let updating = false
+    const AGENT_CONTAINER_SEL = '[data-compact-agent-list], .compact-agent-summary-panel, .compact-agent-expansion-content'
+    const hasNodeMatch = (nodes, selector) => {
+      for (const node of nodes) {
+        if (node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector))) return true
+      }
+      return false
+    }
+    const needsSyncRestore = (records) => records.some((record) => {
+      if (record.type !== 'childList') return false
+      if (hasNodeMatch(record.removedNodes, `${AGENT_CONTAINER_SEL}, ${ROW_SEL}`)) return true
+      if (hasNodeMatch(record.addedNodes, AGENT_CONTAINER_SEL)) return true
+      return false
+    })
     const onSidebarMutations = (records) => {
       if (!historyActive()) return
       const sidebarChanged = affectsSelector(records, SIDEBAR)
@@ -2112,6 +2143,17 @@ function mountHistory({
       const tabChanged = !idMode() &&
         (affectsSelector(records, DOM_TAB, false)
           || records.some((record) => record.attributeName === 'data-tab-id')) && tabsChanged()
+      if (sidebarChanged && needsSyncRestore(records)) {
+        if (frame !== null) {
+          resources.cancelFrame(frame)
+          frame = null
+        }
+        const shouldRefresh = refreshQueued || worktreeChanged || tabChanged
+        refreshQueued = false
+        render()
+        if (shouldRefresh) void fetchAll()
+        return
+      }
       if (sidebarChanged || tabChanged) queueRender(worktreeChanged || tabChanged)
     }
     const startUpdates = () => {
@@ -2151,7 +2193,6 @@ function mountHistory({
     }
     const stopUpdates = () => {
       updating = false
-      checkingClosed.clear()
       workerMisses = 0
       historyGeneration++
       again = false
@@ -2191,9 +2232,10 @@ function mountHistory({
       queueRender(false)
       return true
     }
-    const getSessionTitle = (wid, sid) => sessionsByWt.get(wid)?.find((s) => s.id === sid)?.title || ''
+    const getSessionTitle = (wid, sid) => sessionsForWt(wid)?.find((s) => s.id === sid)?.title || ''
     features.history = { orca, ready, diagnostics, expandWorktree, getSessionTitle, stop: () => {
       historyStopped = true
+      cancelModal?.()
       closeMenu()
       unsubHistPref()
       stopUpdates()
@@ -3551,18 +3593,18 @@ function mountNewChat({
       }
       if (!entries.length) return
       const element = document.createElement('div')
-      element.className = 'cue-ctx cue-home-pop'
+      element.className = 'uir-menu uir-context cue-ctx cue-home-pop'
       element.setAttribute('role', 'menu')
       const items = entries.map((entry, index) => {
         if (entry.action && workspaceCount && index === workspaceCount) {
           const separator = document.createElement('div')
-          separator.className = 'cue-ctx-sep cue-home-pop-sep'
+          separator.className = 'uir-menu-separator cue-home-pop-sep'
           separator.setAttribute('role', 'separator')
           element.append(separator)
         }
         const item = document.createElement('button')
         item.type = 'button'
-        item.className = 'cue-ctx-item cue-home-pop-item'
+        item.className = 'uir-menu-item cue-ctx-item cue-home-pop-item'
         item.tabIndex = -1
         item.innerHTML = '<span class="cue-home-pop-icon" aria-hidden="true" hidden></span><span class="cue-home-pop-name"></span>'
         if (entry.action) {
@@ -3587,13 +3629,18 @@ function mountNewChat({
         return item
       })
       const onChoice = (event) => choose(items.indexOf(event.target.closest('.cue-home-pop-item')))
-      resources.listen(element, 'click', onChoice)
+      element.addEventListener('click', onChoice)
       menu = { element, button, items, entries, kind, onChoice }
       button.setAttribute('aria-expanded', 'true')
       document.body.append(element)
       const rect = button.getBoundingClientRect()
       element.style.left = Math.max(4, Math.min(rect.left, innerWidth - element.offsetWidth - 4)) + 'px'
-      element.style.top = Math.max(4, Math.min(rect.bottom + 4, innerHeight - element.offsetHeight - 4)) + 'px'
+      const below = rect.bottom + 4
+      const above = rect.top - element.offsetHeight - 4
+      const top = (below + element.offsetHeight <= innerHeight - 4 || above < 4)
+        ? Math.max(4, Math.min(below, innerHeight - element.offsetHeight - 4))
+        : above
+      element.style.top = top + 'px'
       ;(items[entries.findIndex((entry) => !entry.action && entry.value === selected)] || items[0]).focus({ preventScroll: true })
     }
     const homePane = () =>
@@ -4005,22 +4052,26 @@ function mountNewChat({
         const group = home ? (home.root.isConnected ? home.root.closest(homeGroupSelector) ?? home.root.parentElement : homePane()) : false
         const rawStrip = (home || quickMode) ? (group?.querySelector?.(tabStripSelector) ?? document.querySelector(tabStripSelector)) : false
         const strip = rawStrip ? (!group?.contains?.(rawStrip) ? rawStrip : false) : rawStrip
+        const rawGlobalStrip = home ? document.querySelector(globalTabStripSelector) : false
+        const globalStrip = rawGlobalStrip ? (!group?.contains?.(rawGlobalStrip) ? rawGlobalStrip : false) : rawGlobalStrip
         const rawTitlebar = home ? document.querySelector('.titlebar') : false
         const titlebar = rawTitlebar ? (!group?.contains?.(rawTitlebar) ? rawTitlebar : false) : rawTitlebar
         return [
           document.querySelector(shellSelector),
           group,
           strip,
+          globalStrip,
           titlebar,
         ]
-      }, `${shellSelector}, ${paneHostSelector}, ${tabStripSelector}, .titlebar, ${titlebarTabsSelector}`, { childList: true, subtree: true, attributes: true,
+      }, `${shellSelector}, ${paneHostSelector}, ${tabStripSelector}, ${globalTabStripSelector}, .cue-gt-bar, .titlebar, ${titlebarTabsSelector}`, { childList: true, subtree: true, attributes: true,
         attributeFilter: ['aria-current', 'data-worktree-id', 'data-agent-icon', 'data-sidebar-content-shell', 'data-index', 'data-repo-header-id', 'data-worktree-virtual-row-key'],
       }, (records) => {
         const relevant = records.filter(({ target }) => !isLiveOutput(target))
         if (affectsSelector(relevant, shellSelector) ||
             ((quickMode || home) && affectsSelector(relevant, '[data-agent-icon]')) ||
             (home && (!home.root.isConnected || !home.tab.isConnected || affectsSelector(relevant, paneHostSelector, false) ||
-              affectsSelector(relevant, tabStripSelector) || affectsSelector(relevant, '.titlebar') ||
+              affectsSelector(relevant, tabStripSelector) || affectsSelector(relevant, globalTabStripSelector) ||
+              affectsSelector(relevant, '.cue-gt-bar') || affectsSelector(relevant, '.titlebar') ||
               affectsSelector(relevant, titlebarTabsSelector)))) schedule()
       }, schedule)
       void ensureAdapter(signal)
@@ -4333,7 +4384,7 @@ function mountGlobalTabs({
     const STATUS_MARKUP = { working: SPINNER_HTML, unread: BELL_SVG }
 
     const tabTitleOf = (state, tab, wid, domTitles) => {
-      const custom = (tab.customLabel || '').trim()
+      const custom = (tab.customLabel || tab.customTitle || '').trim()
       if (custom) return custom
       if (tab.contentType === 'agent-session') {
         if (typeof naming.getSavedName === 'function') {
@@ -4416,10 +4467,6 @@ function mountGlobalTabs({
         const pb = orderPos.has(b.id) ? orderPos.get(b.id) : 1e9
         return pa - pb
       })
-      const liveIds = raw.map((item) => item.id)
-      const liveSet = new Set(liveIds)
-      for (const id of titleCacheByTabId.keys()) if (!liveSet.has(id)) titleCacheByTabId.delete(id)
-      saveOrder(liveIds)
       return raw
     }
 
@@ -4467,10 +4514,12 @@ function mountGlobalTabs({
         if (typeof res?.dispatch === 'function') tabCommands = res
       }).catch(() => {}).finally(() => { tabCommandsPromise = null })
     }
-    const closeGlobalTab = (tab) => {
+    const closeGlobalTab = (tab, { bulk = false } = {}) => {
       if (!tab || !readState()) return false
       try {
-        if (tabCommands?.dispatch({ type: 'close', target: { kind: 'tab', worktreeId: tab.worktreeId, tabId: tab.id } })) return true
+        const cmd = { type: 'close', target: { kind: 'tab', worktreeId: tab.worktreeId, tabId: tab.id } }
+        if (bulk) cmd.bulk = true
+        if (tabCommands?.dispatch(cmd)) return true
       } catch (e) { console.warn('[Chat UI Enhance] native tab close failed:', e) }
       // 確認ダイアログを迂回しない。読み込み中のクリックも後から自動実行しない。
       ensureTabCommands()
@@ -4519,7 +4568,7 @@ function mountGlobalTabs({
     }
     const closeOthers = (tab) => {
       for (const other of otherChats(tab)) {
-        if (!closeGlobalTab({ ...other, worktreeId: tab.worktreeId })) break
+        if (!closeGlobalTab({ ...other, worktreeId: tab.worktreeId }, { bulk: true })) break
       }
     }
 
@@ -4533,13 +4582,13 @@ function mountGlobalTabs({
       const item = (icon, label, run, { disabled = false, shortcut = '' } = {}) => {
         const b = document.createElement('button')
         b.type = 'button'
-        b.className = 'cue-ctx-item'
+        b.className = 'uir-menu-item cue-ctx-item'
         b.setAttribute('role', 'menuitem')
-        b.innerHTML = icon + '<span></span>' + (shortcut ? '<kbd class="cue-ctx-kbd"></kbd>' : '')
+        b.innerHTML = icon + '<span></span>' + (shortcut ? '<kbd class="uir-menu-shortcut"></kbd>' : '')
         b.children[1].textContent = label
         if (shortcut) b.lastChild.textContent = shortcut
         if (disabled) { b.disabled = true; b.setAttribute('aria-disabled', 'true') }
-        resources.listen(b, 'click', () => { menuHandle?.close(true); run() })
+        b.addEventListener('click', () => { menuHandle?.close(true); run() })
         return b
       }
       const colors = document.createElement('div')
@@ -4561,7 +4610,7 @@ function mountGlobalTabs({
         swatch.dataset.selected = String((tab.color ?? null) === value)
         if (value) swatch.style.backgroundColor = value
         else swatch.dataset.empty = 'true'
-        resources.listen(swatch, 'click', () => { menuHandle?.close(true); setTabColor(tab, value) })
+        swatch.addEventListener('click', () => { menuHandle?.close(true); setTabColor(tab, value) })
         track.append(swatch)
       }
       colors.append(head, track)
@@ -4574,12 +4623,13 @@ function mountGlobalTabs({
       ]
       rec.el.classList.add('cue-menu-open')
       menuHandle = window.UIRuntime?.ui?.openContextMenu?.({
-        x, y, menu, groups, exit: exitAnimation, separatorClass: 'cue-ctx-sep', trigger: rec.el,
+        x, y, menu, groups, exit: exitAnimation, trigger: rec.el,
         onClose() {
           menuHandle = null
           rec.el.classList.remove('cue-menu-open')
         },
       }) || null
+      if (!menuHandle) rec.el.classList.remove('cue-menu-open')
     }
     const openTabMenu = (rec, x, y) => {
       closeMenu()
@@ -4616,15 +4666,15 @@ function mountGlobalTabs({
       input.className = 'cue-gt-rename'
       input.value = initial
       input.setAttribute('aria-label', t(`タブ ${initial} の名前を変更します`, `Rename tab ${initial}`))
-      for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick', 'auxclick']) resources.listen(input, ev, (e) => e.stopPropagation())
-      resources.listen(input, 'keydown', (e) => {
+      for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick', 'auxclick']) input.addEventListener(ev, (e) => e.stopPropagation())
+      input.addEventListener('keydown', (e) => {
         e.stopPropagation()
         if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return
         e.preventDefault()
         finishRename(e.key === 'Enter')
         rec.el.focus()
       })
-      resources.listen(input, 'blur', () => { if (renaming?.input === input) finishRename(true) })
+      input.addEventListener('blur', () => { if (renaming?.input === input) finishRename(true) })
       renaming = { rec, input, initial, custom }
       rec.el.classList.add('cue-gt-renaming')
       rec.el.querySelector('.cue-gt-title').after(input)
@@ -4679,6 +4729,7 @@ function mountGlobalTabs({
     const moveDrag = (e) => {
       const d = dragging
       if (!d) return
+      if (!d.el.isConnected || !strip?.contains(d.el)) { endDrag(false); return }
       const dx = e.clientX - d.startX
       if (!d.active) {
         if (Math.abs(dx) < DRAG_THRESHOLD_PX) return
@@ -4757,6 +4808,7 @@ function mountGlobalTabs({
         bar = document.createElement('div')
         bar.className = 'cue-gt-bar'
         bar.setAttribute('data-cue-global-tabs', '')
+        bar.setAttribute('data-terminal-focus-release-surface', 'true')
         strip = document.createElement('div')
         strip.className = 'cue-gt-strip'
         strip.setAttribute('role', 'tablist')
@@ -4780,16 +4832,26 @@ function mountGlobalTabs({
           const trigger = document.querySelector('.cue-nc-main')
           if (trigger) trigger.click()
         })
-        bar.append(strip, addBtn)
+        const dragSpace = document.createElement('div')
+        dragSpace.className = 'workspace-tab-drag-handle cue-gt-drag-space'
+        dragSpace.setAttribute('aria-hidden', 'true')
+        bar.append(strip, addBtn, dragSpace)
       }
       cleanupOrphans(bar)
       bar.dataset.hostKind = kind
       if (kind === 'strip') {
-        const nativeStripChild = [...host.children].find((c) => c !== bar && c.querySelector?.('.terminal-tab-strip'))
+        // Native Orca wraps the tab row and the right-side window-controls/closed-sidebar inset
+        // inside a [data-terminal-focus-release-surface="true"] flex container. Mount inside that
+        // container next to the native tab row so the trailing right inset stays visible.
+        const surface = [...host.children].find((c) =>
+          c !== bar && c.matches?.('[data-terminal-focus-release-surface="true"]') && c.querySelector?.('.terminal-tab-strip'))
+        const container = surface || host
+        const nativeStripChild = [...container.children].find((c) =>
+          c !== bar && (c.matches?.('.terminal-tab-strip') || c.querySelector?.('.terminal-tab-strip')))
         if (nativeStripChild) {
-          if (bar.nextElementSibling !== nativeStripChild) nativeStripChild.before(bar)
-        } else if (bar.parentElement !== host) {
-          host.prepend(bar)
+          if (bar.parentElement !== container || bar.nextElementSibling !== nativeStripChild) nativeStripChild.before(bar)
+        } else if (bar.parentElement !== container) {
+          container.prepend(bar)
         }
       } else if (bar.parentElement !== host) {
         host.prepend(bar)
@@ -4883,6 +4945,7 @@ function mountGlobalTabs({
       const { titles: domTitles, domIcons, statuses: nativeStatuses } = collectDomTabMeta()
       const items = collectTabs(state)
       const keep = new Set(items.map((item) => item.id))
+      for (const id of titleCacheByTabId.keys()) if (!keep.has(id)) titleCacheByTabId.delete(id)
       for (const [id, rec] of tabEls) {
         if (!keep.has(id)) {
           if (renaming?.rec === rec) finishRename(false)
@@ -5054,7 +5117,11 @@ function mountGlobalTabs({
 
     const applyPref = () => {
       const next = pref('enableGlobalTabs')
-      if (stopped || enabled === next) return
+      if (stopped) return
+      if (enabled === next) {
+        if (enabled) scheduleRender()
+        return
+      }
       enabled = next
       if (!enabled) { teardown(); return }
       ensureNaming()
@@ -5239,6 +5306,7 @@ function mountBoot({
     toast,
     stopUpdateCheck: () => {
       bootStopped = true
+      const hadPending = startupFocusHandler !== null || startupTimer !== null
       if (startupFocusHandler) {
         window.removeEventListener('focus', startupFocusHandler)
         startupFocusHandler = null
@@ -5247,6 +5315,7 @@ function mountBoot({
         resources.clear(startupTimer)
         startupTimer = null
       }
+      if (hadPending) window.__cueStartupRefresh = false
       document.querySelector('.cue-toasts:empty')?.remove()
     },
   })

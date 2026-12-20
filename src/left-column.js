@@ -163,7 +163,6 @@ export default function mountHistory({
     const normalizeWorkspaceId = (id) => typeof id === 'string' ? id.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : ''
     const sameWorkspaceId = (a, b) => a === b || (Boolean(a && b) && normalizeWorkspaceId(a) === normalizeWorkspaceId(b))
     const recentClosedByWt = new Map() // wid -> Map(sid -> { session, expiresAt })
-    const checkingClosed = new Map()
     const knownOpenByTabId = new Map() // tabId -> { sid, wid, title, agent, hostId }
     const recordClosedTabs = (currentTabs) => {
       const now = Date.now()
@@ -173,11 +172,7 @@ export default function mountHistory({
         knownOpenByTabId.delete(tabId)
         if (!prev?.wid || !prev?.sid) continue
         closedAny = true
-        // A close can arrive before the next orchestration snapshot. Hold both
-        // cached Vault rows and temporary rows until a post-close lookup finishes.
-        if (typeof window.api?.plugins?.invokeCommand === 'function' && !workerSessionIds.has(prev.sid)) {
-          checkingClosed.set(prev.sid, {})
-        }
+        if (workerSessionIds.has(prev.sid)) continue
         const existing = sessionsByWt.get(prev.wid)
         if (existing?.some((s) => s.id === prev.sid)) continue
         if (!prev.title) continue
@@ -234,29 +229,46 @@ export default function mountHistory({
     const historyActive = () => historyReady && !historyStopped && pref('enableLeftHistory')
     let fetching = false, again = false
     const WORKER_KEY = 'cue:worker-session-ids'
+    const WORKER_MAX = 500
     const savedWorkers = store.get(WORKER_KEY, [])
-    const workerSessionIds = new Set(Array.isArray(savedWorkers) ? savedWorkers.filter(id => typeof id === 'string') : [])
+    const workerSessionIds = new Set(Array.isArray(savedWorkers) ? savedWorkers.filter(id => typeof id === 'string').slice(-WORKER_MAX) : [])
     let workerMisses = 0
     const worktreeIds = () => [...new Set([...document.querySelectorAll(WT_SEL)].map((e) => e.dataset.worktreeId))]
     const refreshWorkerSessions = async (isCurrent) => {
-      const pending = new Map(checkingClosed)
       const result = await invokeWorker({ op: 'list-worker-sessions' }, isCurrent)
-      if (!isCurrent()) return false
+      if (!isCurrent()) return { ok: false, added: false }
+      let added = false
       if (result?.ok && Array.isArray(result.sessionIds)) {
         workerMisses = 0
-        const size = workerSessionIds.size
-        for (const id of result.sessionIds) if (typeof id === 'string' && id) workerSessionIds.add(id)
-        if (workerSessionIds.size !== size) store.set(WORKER_KEY, [...workerSessionIds])
+        for (const id of result.sessionIds) {
+          if (typeof id === 'string' && id && !workerSessionIds.has(id)) {
+            workerSessionIds.add(id)
+            added = true
+          }
+        }
+        if (workerSessionIds.size > WORKER_MAX) {
+          const trimmed = [...workerSessionIds].slice(-WORKER_MAX)
+          workerSessionIds.clear()
+          for (const id of trimmed) workerSessionIds.add(id)
+        }
+        if (added || (Array.isArray(savedWorkers) && savedWorkers.length > WORKER_MAX)) {
+          store.set(WORKER_KEY, [...workerSessionIds])
+        }
+        if (added) {
+          for (const [wid, bucket] of recentClosedByWt) {
+            for (const sid of bucket.keys()) if (workerSessionIds.has(sid)) bucket.delete(sid)
+            if (!bucket.size) recentClosedByWt.delete(wid)
+          }
+        }
       } else if (typeof window.api?.plugins?.invokeCommand === 'function') {
         workerMisses++
         if (workerMisses <= 3) scheduleFetch(250 * 2 ** (workerMisses - 1))
         // Keep the last list on a cold-start failure. A prolonged IPC outage
         // must not permanently disable ordinary history.
-        if (workerMisses === 1 && !workerSessionIds.size) return false
-        if (workerMisses <= 3) return true
+        if (workerMisses === 1 && !workerSessionIds.size) return { ok: false, added: false }
+        if (workerMisses <= 3) return { ok: true, added: false }
       }
-      for (const [id, token] of pending) if (checkingClosed.get(id) === token) checkingClosed.delete(id)
-      return true
+      return { ok: true, added }
     }
     const fetchAll = async () => {
       const api = window.api?.aiVault
@@ -266,7 +278,9 @@ export default function mountHistory({
       const isCurrent = () => historyActive() && generation === historyGeneration
       fetching = true; again = false
       try {
-        if (!await refreshWorkerSessions(isCurrent)) return
+        const workers = await refreshWorkerSessions(isCurrent)
+        if (!workers.ok) return
+        if (workers.added && isCurrent()) render()
         const targets = worktreeIds().map((id) => ({ id, path: wtPath(id) })).filter((item) => item.path)
         let cursor = 0
         const worker = async () => {
@@ -602,14 +616,14 @@ export default function mountHistory({
           box = p.box
           if (box) box.querySelectorAll(':scope > .cue-closed-row, :scope > .cue-date-sep').forEach((r) => { if (!sessions) r.remove() })
           orcaList.querySelectorAll('.cue-closed-row, .cue-date-sep').forEach((r) => { if (r.parentElement !== box) r.remove() })
-        } else if (sessions && sessions.length) {
+        } else if (sessions && sessions.some((s) => !workerSessionIds.has(s.id))) {
           if (!own) {
             const head = wt.querySelector('[data-worktree-card-hover-trigger]')
             own = document.createElement('div')
             own.className = 'cue-hist-own flex flex-col gap-0.5 -mt-1'
             own.setAttribute('role', 'tree')
             // Orca の一覧と同じく、押したときに見出し（ワークツリーの選択・ドラッグ）へ伝わらないようにする
-            for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick']) resources.listen(own, ev, (e) => e.stopPropagation())
+            for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick']) own.addEventListener(ev, (e) => e.stopPropagation())
             ;((head && head.parentElement) || wt).appendChild(own)
           }
           const ownHidden = isFlat ? false : folded.has(wid)
@@ -627,7 +641,7 @@ export default function mountHistory({
             toggle = document.createElement('button')
             toggle.type = 'button'
             toggle.className = 'cue-fold-toggle'
-            for (const ev of ['pointerdown', 'mousedown', 'dblclick']) resources.listen(toggle, ev, ev => ev.stopPropagation())
+            for (const ev of ['pointerdown', 'mousedown', 'dblclick']) toggle.addEventListener(ev, ev => ev.stopPropagation())
           }
           if (title && !title.closest('button, a') && title.parentElement === head) {
             if (title.nextElementSibling !== toggle) title.after(toggle)
@@ -675,7 +689,7 @@ export default function mountHistory({
         const activeSessions = []
         const archivedSessions = []
         for (const s of sessions) {
-          if (workerSessionIds.has(s.id) || (checkingClosed.has(s.id) && !openIds.has(s.id))) continue
+          if (workerSessionIds.has(s.id)) continue
           const ak = archiveKey(wid, s.id)
           if (archivedSet.has(ak)) {
             if (!openIds.has(s.id)) justArchived.delete(ak)
@@ -957,7 +971,7 @@ export default function mountHistory({
       const wt = row.closest(WT_SEL)
       if (!wt) return null
       const wid = wt.getAttribute('data-worktree-id')
-      const list = sessionsByWt.get(wid) || []
+      const list = sessionsForWt(wid) || []
       const findUnique = (id) => {
         const matches = list.filter((x) => x.id === id)
         return matches.length === 1 ? matches[0] : null
@@ -983,10 +997,10 @@ export default function mountHistory({
         resolve(v)
       }
       cancelModal = () => done(false)
-      resources.listen(wrap, 'mousedown', (e) => { if (e.target === wrap) done(false) })
-      resources.listen(wrap.querySelector('.cue-confirm-cancel'), 'click', () => done(false))
-      resources.listen(wrap.querySelector('.cue-confirm-ok'), 'click', () => done(true))
-      resources.listen(document, 'keydown', key, true)
+      wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) done(false) })
+      wrap.querySelector('.cue-confirm-cancel').addEventListener('click', () => done(false))
+      wrap.querySelector('.cue-confirm-ok').addEventListener('click', () => done(true))
+      document.addEventListener('keydown', key, true)
       document.body.appendChild(wrap)
       wrap.querySelector('.cue-confirm-cancel').focus()
     })
@@ -1031,10 +1045,10 @@ export default function mountHistory({
         done(next)
       }
       cancelModal = () => done(null)
-      resources.listen(wrap, 'mousedown', (e) => { if (e.target === wrap) done(null) })
-      resources.listen(wrap.querySelector('.cue-confirm-cancel'), 'click', () => done(null))
-      resources.listen(wrap.querySelector('.cue-rename-ok'), 'click', submit)
-      resources.listen(document, 'keydown', key, true)
+      wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) done(null) })
+      wrap.querySelector('.cue-confirm-cancel').addEventListener('click', () => done(null))
+      wrap.querySelector('.cue-rename-ok').addEventListener('click', submit)
+      document.addEventListener('keydown', key, true)
       document.body.appendChild(wrap)
       input.focus()
       input.select()
@@ -1121,7 +1135,7 @@ export default function mountHistory({
         e.preventDefault(); e.stopPropagation()
         const wt = closed.closest(WT_SEL)
         const wid = wt && wt.getAttribute('data-worktree-id')
-        const s = (sessionsByWt.get(wid) || []).find((x) => x.id === closed.dataset.session)
+        const s = (sessionsForWt(wid) || []).find((x) => x.id === closed.dataset.session)
         if (s) {
           reopen(s, wid)
         }
@@ -1156,7 +1170,7 @@ export default function mountHistory({
         wrap = document.createElement('span')
         wrap.className = 'cue-row-actions'
         for (const ev of ['pointerdown', 'mousedown', 'dblclick']) {
-          resources.listen(wrap, ev, (e) => { e.stopPropagation() })
+          wrap.addEventListener(ev, (e) => { e.stopPropagation() })
         }
         row.appendChild(wrap)
       }
@@ -1199,10 +1213,10 @@ export default function mountHistory({
       const m = document.createElement('div'); m.className = 'cue-ctx cue-history-menu'; m.setAttribute('role', 'menu')
       const menuItem = (cls, iconSvg, label, onRun) => {
         const b = document.createElement('button')
-        b.type = 'button'; b.className = 'cue-ctx-item ' + cls; b.setAttribute('role', 'menuitem')
+        b.type = 'button'; b.className = 'uir-menu-item cue-ctx-item ' + cls; b.setAttribute('role', 'menuitem')
         b.innerHTML = iconSvg + '<span></span>'
         b.lastChild.textContent = label
-        resources.listen(b, 'click', () => { closeMenu(true); onRun() })
+        b.addEventListener('click', () => { closeMenu(true); onRun() })
         return b
       }
       const archived = !!(wid && !openTabId && isArchived(wid, s.id))
@@ -1239,20 +1253,24 @@ export default function mountHistory({
         rename.push(menuItem('cue-ctx-rename', PENCIL_ICON, t('タイトルを変更', 'Rename'), () => renameSessionItem(s)))
       }
       if (orca.deleteSession && s.hostId) {
-        deleteItems.push(menuItem('cue-ctx-danger', TRASH, t('この会話を削除', 'Delete chat'), () => removeSession(s)))
+        deleteItems.push(menuItem('cue-ctx-danger uir-danger', TRASH, t('この会話を削除', 'Delete chat'), () => removeSession(s)))
       }
       const groups = [primaryActions, closeAndArchive, rename, deleteItems]
       if (!groups.some(group => group.length)) return
       menuAnchorRow = row || null
       menuAnchorRow?.classList.add('cue-menu-open')
       contextHandle = window.UIRuntime.ui.openContextMenu({
-        x, y, menu: m, groups, exit: exitAnimation, separatorClass: 'cue-ctx-sep', trigger: returnFocusEl,
+        x, y, menu: m, groups, exit: exitAnimation, trigger: returnFocusEl,
         onClose() {
           contextHandle = null
           menuAnchorRow?.classList.remove('cue-menu-open')
           menuAnchorRow = null
         },
-      })
+      }) || null
+      if (!contextHandle) {
+        menuAnchorRow?.classList.remove('cue-menu-open')
+        menuAnchorRow = null
+      }
     }
     const cancelContext = () => { closeMenu() }
     const onContext = (e) => {
@@ -1344,6 +1362,19 @@ export default function mountHistory({
     }
     let unsubStore, slowTimer, sidebarObserver
     let updating = false
+    const AGENT_CONTAINER_SEL = '[data-compact-agent-list], .compact-agent-summary-panel, .compact-agent-expansion-content'
+    const hasNodeMatch = (nodes, selector) => {
+      for (const node of nodes) {
+        if (node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector))) return true
+      }
+      return false
+    }
+    const needsSyncRestore = (records) => records.some((record) => {
+      if (record.type !== 'childList') return false
+      if (hasNodeMatch(record.removedNodes, `${AGENT_CONTAINER_SEL}, ${ROW_SEL}`)) return true
+      if (hasNodeMatch(record.addedNodes, AGENT_CONTAINER_SEL)) return true
+      return false
+    })
     const onSidebarMutations = (records) => {
       if (!historyActive()) return
       const sidebarChanged = affectsSelector(records, SIDEBAR)
@@ -1353,6 +1384,17 @@ export default function mountHistory({
       const tabChanged = !idMode() &&
         (affectsSelector(records, DOM_TAB, false)
           || records.some((record) => record.attributeName === 'data-tab-id')) && tabsChanged()
+      if (sidebarChanged && needsSyncRestore(records)) {
+        if (frame !== null) {
+          resources.cancelFrame(frame)
+          frame = null
+        }
+        const shouldRefresh = refreshQueued || worktreeChanged || tabChanged
+        refreshQueued = false
+        render()
+        if (shouldRefresh) void fetchAll()
+        return
+      }
       if (sidebarChanged || tabChanged) queueRender(worktreeChanged || tabChanged)
     }
     const startUpdates = () => {
@@ -1392,7 +1434,6 @@ export default function mountHistory({
     }
     const stopUpdates = () => {
       updating = false
-      checkingClosed.clear()
       workerMisses = 0
       historyGeneration++
       again = false
@@ -1432,9 +1473,10 @@ export default function mountHistory({
       queueRender(false)
       return true
     }
-    const getSessionTitle = (wid, sid) => sessionsByWt.get(wid)?.find((s) => s.id === sid)?.title || ''
+    const getSessionTitle = (wid, sid) => sessionsForWt(wid)?.find((s) => s.id === sid)?.title || ''
     features.history = { orca, ready, diagnostics, expandWorktree, getSessionTitle, stop: () => {
       historyStopped = true
+      cancelModal?.()
       closeMenu()
       unsubHistPref()
       stopUpdates()

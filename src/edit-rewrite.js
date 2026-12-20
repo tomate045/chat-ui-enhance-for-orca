@@ -188,7 +188,7 @@ export default function mountEdit({
           btn.setAttribute('aria-label', label)
           btn.title = label
           btn.innerHTML = PENCIL
-          resources.listen(btn, 'click', (e) => {
+          btn.addEventListener('click', (e) => {
             e.preventDefault(); e.stopPropagation()
             const item = btn.closest(ITEM)
             if (item) startEdit(item)

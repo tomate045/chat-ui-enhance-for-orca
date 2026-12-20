@@ -47,6 +47,7 @@ export default function mountBoot({
     toast,
     stopUpdateCheck: () => {
       bootStopped = true
+      const hadPending = startupFocusHandler !== null || startupTimer !== null
       if (startupFocusHandler) {
         window.removeEventListener('focus', startupFocusHandler)
         startupFocusHandler = null
@@ -55,6 +56,7 @@ export default function mountBoot({
         resources.clear(startupTimer)
         startupTimer = null
       }
+      if (hadPending) window.__cueStartupRefresh = false
       document.querySelector('.cue-toasts:empty')?.remove()
     },
   })

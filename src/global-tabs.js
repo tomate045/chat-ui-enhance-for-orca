@@ -294,7 +294,7 @@ export default function mountGlobalTabs({
     const STATUS_MARKUP = { working: SPINNER_HTML, unread: BELL_SVG }
 
     const tabTitleOf = (state, tab, wid, domTitles) => {
-      const custom = (tab.customLabel || '').trim()
+      const custom = (tab.customLabel || tab.customTitle || '').trim()
       if (custom) return custom
       if (tab.contentType === 'agent-session') {
         if (typeof naming.getSavedName === 'function') {
@@ -377,10 +377,6 @@ export default function mountGlobalTabs({
         const pb = orderPos.has(b.id) ? orderPos.get(b.id) : 1e9
         return pa - pb
       })
-      const liveIds = raw.map((item) => item.id)
-      const liveSet = new Set(liveIds)
-      for (const id of titleCacheByTabId.keys()) if (!liveSet.has(id)) titleCacheByTabId.delete(id)
-      saveOrder(liveIds)
       return raw
     }
 
@@ -428,10 +424,12 @@ export default function mountGlobalTabs({
         if (typeof res?.dispatch === 'function') tabCommands = res
       }).catch(() => {}).finally(() => { tabCommandsPromise = null })
     }
-    const closeGlobalTab = (tab) => {
+    const closeGlobalTab = (tab, { bulk = false } = {}) => {
       if (!tab || !readState()) return false
       try {
-        if (tabCommands?.dispatch({ type: 'close', target: { kind: 'tab', worktreeId: tab.worktreeId, tabId: tab.id } })) return true
+        const cmd = { type: 'close', target: { kind: 'tab', worktreeId: tab.worktreeId, tabId: tab.id } }
+        if (bulk) cmd.bulk = true
+        if (tabCommands?.dispatch(cmd)) return true
       } catch (e) { console.warn('[Chat UI Enhance] native tab close failed:', e) }
       // 確認ダイアログを迂回しない。読み込み中のクリックも後から自動実行しない。
       ensureTabCommands()
@@ -480,7 +478,7 @@ export default function mountGlobalTabs({
     }
     const closeOthers = (tab) => {
       for (const other of otherChats(tab)) {
-        if (!closeGlobalTab({ ...other, worktreeId: tab.worktreeId })) break
+        if (!closeGlobalTab({ ...other, worktreeId: tab.worktreeId }, { bulk: true })) break
       }
     }
 
@@ -494,13 +492,13 @@ export default function mountGlobalTabs({
       const item = (icon, label, run, { disabled = false, shortcut = '' } = {}) => {
         const b = document.createElement('button')
         b.type = 'button'
-        b.className = 'cue-ctx-item'
+        b.className = 'uir-menu-item cue-ctx-item'
         b.setAttribute('role', 'menuitem')
-        b.innerHTML = icon + '<span></span>' + (shortcut ? '<kbd class="cue-ctx-kbd"></kbd>' : '')
+        b.innerHTML = icon + '<span></span>' + (shortcut ? '<kbd class="uir-menu-shortcut"></kbd>' : '')
         b.children[1].textContent = label
         if (shortcut) b.lastChild.textContent = shortcut
         if (disabled) { b.disabled = true; b.setAttribute('aria-disabled', 'true') }
-        resources.listen(b, 'click', () => { menuHandle?.close(true); run() })
+        b.addEventListener('click', () => { menuHandle?.close(true); run() })
         return b
       }
       const colors = document.createElement('div')
@@ -522,7 +520,7 @@ export default function mountGlobalTabs({
         swatch.dataset.selected = String((tab.color ?? null) === value)
         if (value) swatch.style.backgroundColor = value
         else swatch.dataset.empty = 'true'
-        resources.listen(swatch, 'click', () => { menuHandle?.close(true); setTabColor(tab, value) })
+        swatch.addEventListener('click', () => { menuHandle?.close(true); setTabColor(tab, value) })
         track.append(swatch)
       }
       colors.append(head, track)
@@ -535,12 +533,13 @@ export default function mountGlobalTabs({
       ]
       rec.el.classList.add('cue-menu-open')
       menuHandle = window.UIRuntime?.ui?.openContextMenu?.({
-        x, y, menu, groups, exit: exitAnimation, separatorClass: 'cue-ctx-sep', trigger: rec.el,
+        x, y, menu, groups, exit: exitAnimation, trigger: rec.el,
         onClose() {
           menuHandle = null
           rec.el.classList.remove('cue-menu-open')
         },
       }) || null
+      if (!menuHandle) rec.el.classList.remove('cue-menu-open')
     }
     const openTabMenu = (rec, x, y) => {
       closeMenu()
@@ -577,15 +576,15 @@ export default function mountGlobalTabs({
       input.className = 'cue-gt-rename'
       input.value = initial
       input.setAttribute('aria-label', t(`タブ ${initial} の名前を変更します`, `Rename tab ${initial}`))
-      for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick', 'auxclick']) resources.listen(input, ev, (e) => e.stopPropagation())
-      resources.listen(input, 'keydown', (e) => {
+      for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick', 'auxclick']) input.addEventListener(ev, (e) => e.stopPropagation())
+      input.addEventListener('keydown', (e) => {
         e.stopPropagation()
         if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return
         e.preventDefault()
         finishRename(e.key === 'Enter')
         rec.el.focus()
       })
-      resources.listen(input, 'blur', () => { if (renaming?.input === input) finishRename(true) })
+      input.addEventListener('blur', () => { if (renaming?.input === input) finishRename(true) })
       renaming = { rec, input, initial, custom }
       rec.el.classList.add('cue-gt-renaming')
       rec.el.querySelector('.cue-gt-title').after(input)
@@ -640,6 +639,7 @@ export default function mountGlobalTabs({
     const moveDrag = (e) => {
       const d = dragging
       if (!d) return
+      if (!d.el.isConnected || !strip?.contains(d.el)) { endDrag(false); return }
       const dx = e.clientX - d.startX
       if (!d.active) {
         if (Math.abs(dx) < DRAG_THRESHOLD_PX) return
@@ -718,6 +718,7 @@ export default function mountGlobalTabs({
         bar = document.createElement('div')
         bar.className = 'cue-gt-bar'
         bar.setAttribute('data-cue-global-tabs', '')
+        bar.setAttribute('data-terminal-focus-release-surface', 'true')
         strip = document.createElement('div')
         strip.className = 'cue-gt-strip'
         strip.setAttribute('role', 'tablist')
@@ -741,16 +742,26 @@ export default function mountGlobalTabs({
           const trigger = document.querySelector('.cue-nc-main')
           if (trigger) trigger.click()
         })
-        bar.append(strip, addBtn)
+        const dragSpace = document.createElement('div')
+        dragSpace.className = 'workspace-tab-drag-handle cue-gt-drag-space'
+        dragSpace.setAttribute('aria-hidden', 'true')
+        bar.append(strip, addBtn, dragSpace)
       }
       cleanupOrphans(bar)
       bar.dataset.hostKind = kind
       if (kind === 'strip') {
-        const nativeStripChild = [...host.children].find((c) => c !== bar && c.querySelector?.('.terminal-tab-strip'))
+        // Native Orca wraps the tab row and the right-side window-controls/closed-sidebar inset
+        // inside a [data-terminal-focus-release-surface="true"] flex container. Mount inside that
+        // container next to the native tab row so the trailing right inset stays visible.
+        const surface = [...host.children].find((c) =>
+          c !== bar && c.matches?.('[data-terminal-focus-release-surface="true"]') && c.querySelector?.('.terminal-tab-strip'))
+        const container = surface || host
+        const nativeStripChild = [...container.children].find((c) =>
+          c !== bar && (c.matches?.('.terminal-tab-strip') || c.querySelector?.('.terminal-tab-strip')))
         if (nativeStripChild) {
-          if (bar.nextElementSibling !== nativeStripChild) nativeStripChild.before(bar)
-        } else if (bar.parentElement !== host) {
-          host.prepend(bar)
+          if (bar.parentElement !== container || bar.nextElementSibling !== nativeStripChild) nativeStripChild.before(bar)
+        } else if (bar.parentElement !== container) {
+          container.prepend(bar)
         }
       } else if (bar.parentElement !== host) {
         host.prepend(bar)
@@ -844,6 +855,7 @@ export default function mountGlobalTabs({
       const { titles: domTitles, domIcons, statuses: nativeStatuses } = collectDomTabMeta()
       const items = collectTabs(state)
       const keep = new Set(items.map((item) => item.id))
+      for (const id of titleCacheByTabId.keys()) if (!keep.has(id)) titleCacheByTabId.delete(id)
       for (const [id, rec] of tabEls) {
         if (!keep.has(id)) {
           if (renaming?.rec === rec) finishRename(false)
@@ -1015,7 +1027,11 @@ export default function mountGlobalTabs({
 
     const applyPref = () => {
       const next = pref('enableGlobalTabs')
-      if (stopped || enabled === next) return
+      if (stopped) return
+      if (enabled === next) {
+        if (enabled) scheduleRender()
+        return
+      }
       enabled = next
       if (!enabled) { teardown(); return }
       ensureNaming()
