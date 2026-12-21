@@ -41,12 +41,8 @@ export default function mountHistory({
     const icons = new Map(Object.entries(store.get(ICON_KEY, {})))
     const iconKey = (a) => (a === 'opencode2' ? 'opencode' : a)
     const FOLD_KEY = 'cue:worktree-folds'
-    const previousFolds = store.get(FOLD_KEY, null)
-    const folded = new Set(previousFolds ?? [
-      ...store.get('cue:collapsed-agent-lists', []), ...store.get('cue:hist-collapsed', []),
-    ])
+    const folded = new Set(store.get(FOLD_KEY, []))
     const saveFolded = () => store.set(FOLD_KEY, [...folded])
-    if (previousFolds === null) saveFolded()
     const requestedFold = new WeakMap()
     const SUMMARY = '.compact-agent-summary-button[aria-expanded]'
 
@@ -192,7 +188,7 @@ export default function mountHistory({
       }
       for (const [tabId, info] of currentTabs) {
         const prev = knownOpenByTabId.get(tabId)
-        knownOpenByTabId.set(tabId, { ...info, title: info.title || prev?.title || '' })
+        knownOpenByTabId.set(tabId, { ...info, title: info.title || prev?.title || '', agent: info.agent || prev?.agent || '' })
       }
       return closedAny
     }
@@ -227,7 +223,12 @@ export default function mountHistory({
     let historyStopped = false, historyReady = false
     let historyGeneration = 0
     const historyActive = () => historyReady && !historyStopped && pref('enableLeftHistory')
-    let fetching = false, again = false
+    let fetching = false, again = false, againWids = null
+    const mergeWids = (hasExisting, current, next) => {
+      if (!hasExisting) return next ? new Set(next) : null
+      if (current === null || !next) return null
+      return new Set([...current, ...next])
+    }
     const WORKER_KEY = 'cue:worker-session-ids'
     const WORKER_MAX = 500
     const savedWorkers = store.get(WORKER_KEY, [])
@@ -270,18 +271,25 @@ export default function mountHistory({
       }
       return { ok: true, added }
     }
-    const fetchAll = async () => {
+    const fetchAll = async (targetWids = null) => {
       const api = window.api?.aiVault
       if (!historyActive() || !api || document.visibilityState !== 'visible') return
-      if (fetching) { again = true; return }
+      if (fetching) {
+        againWids = mergeWids(again, againWids, targetWids)
+        again = true
+        return
+      }
       const generation = historyGeneration
       const isCurrent = () => historyActive() && generation === historyGeneration
-      fetching = true; again = false
+      fetching = true; again = false; againWids = null
       try {
         const workers = await refreshWorkerSessions(isCurrent)
         if (!workers.ok) return
         if (workers.added && isCurrent()) render()
-        const targets = worktreeIds().map((id) => ({ id, path: wtPath(id) })).filter((item) => item.path)
+        const ids = targetWids
+          ? worktreeIds().filter((id) => [...targetWids].some((tid) => sameWorkspaceId(id, tid)))
+          : worktreeIds()
+        const targets = ids.map((id) => ({ id, path: wtPath(id) })).filter((item) => item.path)
         let cursor = 0
         const worker = async () => {
           while (cursor < targets.length) {
@@ -320,14 +328,25 @@ export default function mountHistory({
       } finally {
         fetching = false
         if (isCurrent()) render()
-        if (again) void fetchAll()
+        if (again) {
+          const nextWids = againWids
+          again = false
+          againWids = null
+          void fetchAll(nextWids)
+        }
       }
     }
-    let fetchTimer = null
-    const scheduleFetch = (delay) => {
+    let fetchTimer = null, scheduledWids = null
+    const scheduleFetch = (delay, targetWids = null) => {
       if (!historyActive()) return
+      scheduledWids = mergeWids(fetchTimer !== null, scheduledWids, targetWids)
       resources.clear(fetchTimer)
-      fetchTimer = resources.timeout(() => { fetchTimer = null; void fetchAll() }, delay)
+      fetchTimer = resources.timeout(() => {
+        fetchTimer = null
+        const wids = scheduledWids
+        scheduledWids = null
+        void fetchAll(wids)
+      }, delay)
     }
 
     // ---- 閉じた会話の行（Orca の行と同じ形を自前で組む。Orca の行は複製しない）----
@@ -378,16 +397,8 @@ export default function mountHistory({
       if (expandedArchiveWts.has(wid)) expandedArchiveWts.delete(wid); else expandedArchiveWts.add(wid)
       render()
     }
-    const justArchived = new Map()
-    const isJustArchived = (k) => {
-      const at = justArchived.get(k)
-      if (!at) return false
-      if (Date.now() - at > 3000) { justArchived.delete(k); return false }
-      return true
-    }
     const unarchiveSession = (wid, sid, opts = {}) => {
       const k = archiveKey(wid, sid)
-      justArchived.delete(k)
       if (!archivedSet.delete(k) && !opts.restorePin) return
       store.set(ARCHIVE_KEY, [...archivedSet])
       if (opts.restorePin) {
@@ -404,10 +415,7 @@ export default function mountHistory({
       const pk = pinKey(wid, sid)
       const wasPinned = pinnedSet.delete(pk)
       if (wasPinned) store.set(PIN_KEY, [...pinnedSet])
-      if (openTabId) {
-        justArchived.set(k, Date.now())
-        closeSessionTab(openTabId)
-      }
+      if (openTabId) closeSessionTab(openTabId)
       render()
       notify({
         title: t('アーカイブしました', 'Archived'),
@@ -506,8 +514,8 @@ export default function mountHistory({
         const st = orca.store?.getState?.()
         const entry = (pk && st?.agentStatusByPaneKey?.get?.(pk)) || st?.agentStatusByPaneKey?.get?.(TAB_PREFIX + tab.sid)
         if (entry) {
-          if (!state) state = entry.state || entry.payload?.state || null
-          if (stamp === null) stamp = entry.stateStartedAt ?? entry.mainAgent?.stateStartedAt ?? entry.payload?.mainAgent?.stateStartedAt ?? entry.updatedAt ?? entry.timing?.updatedAt ?? null
+          if (!state) state = entry.state || null
+          if (stamp === null) stamp = entry.stateStartedAt ?? entry.mainAgent?.stateStartedAt ?? entry.updatedAt ?? null
           if (entry.queuedMessageCount > 0) queued = true
         }
       } catch {}
@@ -653,21 +661,8 @@ export default function mountHistory({
         }
         if (!sessions || !box) continue
 
-        // Orca 本体の履歴から再度開かれたアーカイブ会話は自動で解除する（直前にアーカイブしてタブ閉じ待ちのものは除く）
         const openIds = new Set()
-        if (tabs) {
-          let archivedChanged = false
-          for (const t of tabs.values()) {
-            if (t.wid !== wid) continue
-            openIds.add(t.sid)
-            const ak = archiveKey(wid, t.sid)
-            if (archivedSet.has(ak) && !isJustArchived(ak)) {
-              archivedSet.delete(ak)
-              archivedChanged = true
-            }
-          }
-          if (archivedChanged) store.set(ARCHIVE_KEY, [...archivedSet])
-        }
+        if (tabs) for (const t of tabs.values()) if (t.wid === wid) openIds.add(t.sid)
         const items = orcaItemsOf(box)
         const nowMs = Date.now()
         const openExtraSessions = []
@@ -690,9 +685,7 @@ export default function mountHistory({
         const archivedSessions = []
         for (const s of sessions) {
           if (workerSessionIds.has(s.id)) continue
-          const ak = archiveKey(wid, s.id)
-          if (archivedSet.has(ak)) {
-            if (!openIds.has(s.id)) justArchived.delete(ak)
+          if (archivedSet.has(archiveKey(wid, s.id))) {
             archivedSessions.push(s)
           } else {
             activeSessions.push(s)
@@ -703,7 +696,7 @@ export default function mountHistory({
           activeSessions.sort((a, b) => b.at - a.at)
         }
 
-        // ピン留めを先頭に並べ、日付区切りを計算する（ピン留めがあるとき、または 4 件以上かつ 2 期間以上のときに出す）
+        // ピン留めを先頭に並べ、日付区切りを計算する（有効時は会話が 1 件以上あれば常に表示する）
         const pinnedList = [], unpinnedList = []
         for (const s of activeSessions) (isPinned(wid, s.id) ? pinnedList : unpinnedList).push(s)
         const ordered = [...pinnedList, ...unpinnedList]
@@ -711,29 +704,21 @@ export default function mountHistory({
         const bucketOfSid = new Map()
         const bucketCounts = new Map()
         const allowDividers = pref('enableDateDividers')
-        if (allowDividers) {
+        if (allowDividers && ordered.length > 0) {
           if (pinnedList.length) {
             bucketStarts.push(['ピン留め', 0])
             bucketCounts.set('ピン留め', pinnedList.length)
             for (const s of pinnedList) bucketOfSid.set(s.id, 'ピン留め')
-            let prevBucket = null
-            unpinnedList.forEach((s, j) => {
-              const b = dateBucket(s.at, todayStart)
-              bucketOfSid.set(s.id, b)
-              bucketCounts.set(b, (bucketCounts.get(b) || 0) + 1)
-              if (b !== prevBucket) { bucketStarts.push([b, pinnedList.length + j]); prevBucket = b }
-            })
-          } else if (ordered.length >= 4) {
-            let prevBucket = null
-            ordered.forEach((s, i) => {
-              const b = dateBucket(s.at, todayStart)
-              bucketOfSid.set(s.id, b)
-              bucketCounts.set(b, (bucketCounts.get(b) || 0) + 1)
-              if (b !== prevBucket) { bucketStarts.push([b, i]); prevBucket = b }
-            })
           }
+          let prevBucket = null
+          unpinnedList.forEach((s, j) => {
+            const b = dateBucket(s.at, todayStart)
+            bucketOfSid.set(s.id, b)
+            bucketCounts.set(b, (bucketCounts.get(b) || 0) + 1)
+            if (b !== prevBucket) { bucketStarts.push([b, pinnedList.length + j]); prevBucket = b }
+          })
         }
-        const useDateSeps = allowDividers && (pinnedList.length > 0 || bucketStarts.length >= 2)
+        const useDateSeps = allowDividers && bucketStarts.length > 0
         const orderFor = (idx) => (idx < 0 ? '-1' : String(useDateSeps ? idx * 2 + 1 : idx))
 
         // 開いている会話（Orca の行）を特定して、同じ順に並べ替える
@@ -747,8 +732,7 @@ export default function mountHistory({
         }
         const canCloseTabs = (() => {
           try {
-            const st = orca.store?.getState?.()
-            return typeof st?.closeUnifiedTab === 'function' || typeof st?.closeTab === 'function'
+            return typeof orca.store?.getState?.()?.closeUnifiedTab === 'function'
           } catch { return false }
         })()
         const uniqueSessionIds = new Set()
@@ -903,6 +887,24 @@ export default function mountHistory({
     // 開いたあと、その ID のタブがストアにできたことまで確かめる。接続先（ローカル・リモート）は Orca に決めさせる（target は渡さない）
     // 戻り値：true（開けた）/ 'gone' / false（開けなかった）。失敗しても題名で開く方式には切り替えない（同名の別の会話を開かないため）
     const hasTab = (sid, wid) => [...agentTabs().values()].some((t) => t.sid === sid && t.wid === wid)
+    const waitForTab = (sid, wid, isCancelled, timeoutMs = 5000) => {
+      if (isCancelled() || hasTab(sid, wid)) return Promise.resolve(true)
+      if (typeof orca.store?.subscribe !== 'function') return waitFor(() => isCancelled() || hasTab(sid, wid), timeoutMs, 60)
+      return new Promise((resolve) => {
+        let done = false, unsub, timer
+        const finish = (ok) => {
+          if (done) return
+          done = true
+          resources.clear(timer)
+          try { unsub?.() } catch {}
+          resolve(ok)
+        }
+        const check = () => { if (isCancelled() || hasTab(sid, wid)) finish(true) }
+        try { unsub = orca.store.subscribe(check) } catch {}
+        timer = resources.timeout(() => finish(false), timeoutMs, () => finish(false))
+        check()
+      })
+    }
     const reopenById = async (s, wid, isCancelled) => {
       let status, result
       try {
@@ -915,7 +917,7 @@ export default function mountHistory({
       if (isCancelled()) return 'cancelled'
       if (status === 'gone' || (result?.kind === 'failed' && result.failure?.reason === 'gone')) return 'gone'
       if (result?.kind ? result.kind !== 'opened' : status !== 'activated') return false
-      const found = await waitFor(() => isCancelled() || hasTab(s.id, wid), 5000, 60)
+      const found = await waitForTab(s.id, wid, isCancelled, 5000)
       if (isCancelled()) return 'cancelled'
       if (!found) return false
       return true
@@ -942,7 +944,6 @@ export default function mountHistory({
           if (generation !== historyGeneration) return
           opened = r === true
           if (opened) {
-            if (isArchived(wid, s.id)) unarchiveSession(wid, s.id)
             try {
               const state = orca.store?.getState?.()
               if (state && state.activeWorktreeId === initial && initial !== wid) state.setActiveWorktree(wid)
@@ -957,7 +958,7 @@ export default function mountHistory({
         cancelReopen = null
         if (!opened) recentlyReopened.delete(s.id)
         reopening = false
-        if (generation === historyGeneration) scheduleFetch(1500)
+        if (generation === historyGeneration) scheduleFetch(1500, wid ? new Set([wid]) : null)
       }
     }
 
@@ -1013,6 +1014,11 @@ export default function mountHistory({
         if (wid) {
           const list = sessionsByWt.get(wid)
           if (list) sessionsByWt.set(wid, list.filter((x) => x.id !== s.id || x.hostId !== s.hostId))
+          const recent = recentClosedByWt.get(wid)
+          if (recent) {
+            recent.delete(s.id)
+            if (!recent.size) recentClosedByWt.delete(wid)
+          }
           if (archivedSet.delete(archiveKey(wid, s.id))) store.set(ARCHIVE_KEY, [...archivedSet])
           if (pinnedSet.delete(pinKey(wid, s.id))) store.set(PIN_KEY, [...pinnedSet])
         }
@@ -1021,7 +1027,7 @@ export default function mountHistory({
         const fixed = ['group', 'home', 'workers'].includes(e.message)
         if (!historyStopped) notify({ title: t('会話を削除できませんでした', 'Could not delete chat'), body: fixed ? t('この会話は Orca の仕組み上、削除できません。', 'This chat cannot be deleted in Orca.') : t('右サイドバーの「Agent」から削除してください。', 'Delete it from the Agent panel in the right sidebar.') })
       }
-      scheduleFetch(800)
+      scheduleFetch(800, s.ss?.workspaceId ? new Set([s.ss.workspaceId]) : null)
     }
     const promptRename = (currentTitle) => new Promise((resolve) => {
       cancelModal?.()
@@ -1074,7 +1080,7 @@ export default function mountHistory({
       } catch {
         if (!historyStopped) notify({ title: t('名前を変更できませんでした', 'Could not rename chat'), body: t('タブのタイトルをダブルクリックして変更してください。', 'Double-click the tab title to rename it.') })
       }
-      scheduleFetch(800)
+      scheduleFetch(800, s.ss?.workspaceId ? new Set([s.ss.workspaceId]) : null)
     }
 
     // ---- 入力 ----
@@ -1204,7 +1210,6 @@ export default function mountHistory({
       try {
         const st = orca.store?.getState?.()
         if (typeof st?.closeUnifiedTab === 'function') st.closeUnifiedTab(tabId)
-        else if (typeof st?.closeTab === 'function') st.closeTab(tabId)
       } catch {}
       if (!unsubStore) scheduleFetch(200)
     }
@@ -1219,7 +1224,7 @@ export default function mountHistory({
         b.addEventListener('click', () => { closeMenu(true); onRun() })
         return b
       }
-      const archived = !!(wid && !openTabId && isArchived(wid, s.id))
+      const archived = !!(wid && isArchived(wid, s.id))
       const primaryActions = [], closeAndArchive = [], rename = [], deleteItems = []
       if (archived) {
         primaryActions.push(menuItem('cue-ctx-unarchive', UNARCHIVE_ICON, t('アーカイブを解除', 'Unarchive'), () => unarchiveSession(wid, s.id)))
@@ -1240,9 +1245,9 @@ export default function mountHistory({
           )
         }))
       }
-      if (!archived && openTabId) {
+      if (openTabId) {
         const st = orca.store?.getState?.()
-        if (typeof st?.closeUnifiedTab === 'function' || typeof st?.closeTab === 'function') {
+        if (typeof st?.closeUnifiedTab === 'function') {
           closeAndArchive.push(menuItem('cue-ctx-close', CLOSE_ICON, t('タブを閉じる', 'Close tab'), () => closeSessionTab(openTabId)))
         }
       }
@@ -1294,6 +1299,7 @@ export default function mountHistory({
     const onVisible = () => {
       if (!historyActive() || document.visibilityState !== 'visible') return
       refreshQueued = false
+      refreshWids = null
       void fetchAll()
     }
     resources.listen(document, 'click', onClick, true)
@@ -1323,18 +1329,23 @@ export default function mountHistory({
       lastTabs = next
       return true
     }
-    let frame = null, refreshQueued = false
-    const queueRender = (refresh = false) => {
-      refreshQueued ||= refresh
+    let frame = null, refreshQueued = false, refreshWids = null
+    const queueRender = (refresh = false, targetWids = null) => {
+      if (refresh) {
+        refreshWids = mergeWids(refreshQueued, refreshWids, targetWids)
+        refreshQueued = true
+      }
       if (frame !== null) return
       const generation = historyGeneration
       frame = resources.frame(() => {
         if (generation !== historyGeneration) return
         frame = null
         const refresh = refreshQueued
+        const wids = refreshWids
         refreshQueued = false
+        refreshWids = null
         render()
-        if (refresh) void fetchAll()
+        if (refresh) void fetchAll(wids)
       })
     }
     // 並び順を変えると、Orca は直前に上端にあった見出しを新しい位置の開始点へスクロールする。
@@ -1342,6 +1353,7 @@ export default function mountHistory({
     // そのままでは見出しと中身の間が先頭の見出しより余白の分だけ広がる。余白の分だけ進めて先頭と揃える。
     // 進めた分は次の切り替えでも引き継がれるので、先頭の見出しに戻ったときは開始点へ戻す。
     const alignStickyHeader = () => {
+      if (!historyActive()) return
       const scroller = document.querySelector(`${SIDEBAR} .worktree-sidebar-scrollbar`)
       const active = scroller?.querySelector('[data-worktree-sticky-header-active][data-worktree-virtual-row-size]')
       if (!active) return
@@ -1371,6 +1383,7 @@ export default function mountHistory({
     }
     const needsSyncRestore = (records) => records.some((record) => {
       if (record.type !== 'childList') return false
+      if (hasNodeMatch(record.addedNodes, WT_SEL) || hasNodeMatch(record.removedNodes, WT_SEL)) return false
       if (hasNodeMatch(record.removedNodes, `${AGENT_CONTAINER_SEL}, ${ROW_SEL}`)) return true
       if (hasNodeMatch(record.addedNodes, AGENT_CONTAINER_SEL)) return true
       return false
@@ -1390,12 +1403,30 @@ export default function mountHistory({
           frame = null
         }
         const shouldRefresh = refreshQueued || worktreeChanged || tabChanged
+        const wids = (worktreeChanged || tabChanged) ? null : refreshWids
         refreshQueued = false
+        refreshWids = null
         render()
-        if (shouldRefresh) void fetchAll()
+        if (shouldRefresh) void fetchAll(wids)
         return
       }
       if (sidebarChanged || tabChanged) queueRender(worktreeChanged || tabChanged)
+    }
+    const changedTabWorktrees = (prevGroups, nextGroups) => {
+      const prevTabs = agentTabs(prevGroups)
+      const nextTabs = agentTabs(nextGroups)
+      const wids = new Set()
+      for (const [id, info] of prevTabs) {
+        const next = nextTabs.get(id)
+        if (!next || next.sid !== info.sid || next.wid !== info.wid) {
+          if (info.wid) wids.add(info.wid)
+          if (next?.wid) wids.add(next.wid)
+        }
+      }
+      for (const [id, info] of nextTabs) {
+        if (!prevTabs.has(id) && info.wid) wids.add(info.wid)
+      }
+      return wids.size ? wids : null
     }
     const startUpdates = () => {
       if (updating || !historyActive()) return
@@ -1410,8 +1441,9 @@ export default function mountHistory({
           previousState = state
           const refresh = state.unifiedTabsByWorktree !== previous?.unifiedTabsByWorktree
             && tabsChanged(state.unifiedTabsByWorktree)
+          const changedWids = refresh ? changedTabWorktrees(previous?.unifiedTabsByWorktree, state.unifiedTabsByWorktree) : null
           if (refresh) {
-            if (recordClosedTabs(agentTabs(state.unifiedTabsByWorktree))) scheduleFetch(1500)
+            if (recordClosedTabs(agentTabs(state.unifiedTabsByWorktree))) scheduleFetch(1500, changedWids)
           }
           if (state.projectOrderBy !== previous?.projectOrderBy || state.sortBy !== previous?.sortBy
             || state.groupBy !== previous?.groupBy) queueStickyAlign()
@@ -1419,7 +1451,7 @@ export default function mountHistory({
             || state.agentStatusEpoch !== previous?.agentStatusEpoch
             || state.activeWorktreeId !== previous?.activeWorktreeId
             || state.activeWorkspaceExecutionHostId !== previous?.activeWorkspaceExecutionHostId
-            || state.worktreesByRepo !== previous?.worktreesByRepo) queueRender(refresh)
+            || state.worktreesByRepo !== previous?.worktreesByRepo) queueRender(refresh, changedWids)
         })
       } catch {}
       sidebarObserver = watchMountedTargets(() => [
@@ -1429,17 +1461,23 @@ export default function mountHistory({
         attributeFilter: ['aria-expanded', 'data-focused-agent-pane', 'aria-label', 'data-worktree-id', 'data-tab-id'],
       }, onSidebarMutations, () => queueRender(worktreesChanged() || (!idMode() && tabsChanged())))
       if (typeof unsubStore !== 'function') unsubStore = null
-      slowTimer = resources.interval(fetchAll, 60000) // 他の場所で増えた会話と、経過時間の表示を更新する
+      slowTimer = resources.interval(() => void fetchAll(), 60000) // 他の場所で増えた会話と、経過時間の表示を更新する
       void fetchAll()
     }
     const stopUpdates = () => {
       updating = false
       workerMisses = 0
+      recentClosedByWt.clear()
+      knownOpenByTabId.clear()
       historyGeneration++
       again = false
+      againWids = null
+      scheduledWids = null
       resources.clear(slowTimer)
       resources.clear(fetchTimer)
       fetchTimer = null
+      resources.clear(alignTimer)
+      alignTimer = null
       cancelReopen?.()
       unsubStore?.()
       unsubStore = null
@@ -1448,6 +1486,7 @@ export default function mountHistory({
       if (frame !== null) resources.cancelFrame(frame)
       frame = null
       refreshQueued = false
+      refreshWids = null
       cleanupDom()
     }
     cleanupDom()

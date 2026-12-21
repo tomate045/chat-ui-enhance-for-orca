@@ -29,7 +29,6 @@ export default function mountPrefs({
     const getPref = (key) => values[key] !== false
     const applyRootFlags = () => {
       document.documentElement?.classList.toggle('cue-no-hover-actions', !getPref('enableHoverActions'))
-      document.documentElement?.classList.toggle('cue-no-worktree', getPref('enableNoWorktreeMode'))
       document.documentElement?.classList.toggle('cue-global-tabs', getPref('enableGlobalTabs'))
     }
     const notifyPrefs = () => {
@@ -94,7 +93,7 @@ export default function mountPrefs({
         prefsStopped = true
         unsubscribe()
         listeners.clear()
-        document.documentElement?.classList.remove('cue-no-hover-actions', 'cue-no-worktree', 'cue-global-tabs')
+        document.documentElement?.classList.remove('cue-no-hover-actions', 'cue-global-tabs')
       },
     }
   }

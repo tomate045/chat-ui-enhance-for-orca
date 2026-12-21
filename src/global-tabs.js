@@ -18,7 +18,6 @@ export default function mountGlobalTabs({
     const TITLEBAR_TABS_SEL = '.titlebar #titlebar-tabs'
     const TAB_GROUP_STRIP_SEL = '[data-tab-group-strip-id]'
     const ORDER_KEY = 'cue:global-tab-order'
-    const ICON_KEY = 'cue:agent-icons'
     const FALLBACK_ICONS = agentFallbackIcons
     const CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
     const PLUS_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'
@@ -86,18 +85,7 @@ export default function mountGlobalTabs({
       writeJson(ORDER_KEY, tabOrder)
     }
 
-    let cachedIconsRaw = null
-    let cachedIcons = {}
-    const readCachedIcons = sharedReadCachedIcons || (() => {
-      try {
-        const raw = localStorage.getItem(ICON_KEY)
-        if (raw !== cachedIconsRaw) {
-          cachedIconsRaw = raw
-          cachedIcons = raw ? (JSON.parse(raw) || {}) : {}
-        }
-      } catch {}
-      return cachedIcons
-    })
+    const readCachedIcons = sharedReadCachedIcons
     const resolveIconMarkup = (tab) => {
       if (tab.contentType !== 'agent-session') {
         return FALLBACK_ICONS[tab.contentType] || FALLBACK_ICONS.chat
@@ -120,25 +108,7 @@ export default function mountGlobalTabs({
       return FALLBACK_ICONS.chat
     }
 
-    let iconSerial = 0
-    const rewriteIconSvgIds = sharedRewriteSvgIds || ((root, prefix) => {
-      for (const def of root.querySelectorAll('svg linearGradient[id], svg radialGradient[id], svg clipPath[id], svg mask[id], svg filter[id]')) {
-        const oldId = def.id
-        if (!oldId) continue
-        const newId = prefix + (++iconSerial)
-        def.id = newId
-        const svg = def.ownerSVGElement
-        if (!svg?.querySelectorAll) continue
-        const escaped = oldId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        const re = new RegExp(`url\\((['"]?)#${escaped}\\1\\)`, 'g')
-        for (const part of svg.querySelectorAll('[fill], [stroke], [clip-path], [mask], [filter], [style]')) {
-          for (const attr of ['fill', 'stroke', 'clip-path', 'mask', 'filter', 'style']) {
-            const val = part.getAttribute(attr)
-            if (val && val.includes('#' + oldId)) part.setAttribute(attr, val.replace(re, `url(#${newId})`))
-          }
-        }
-      }
-    })
+    const rewriteIconSvgIds = sharedRewriteSvgIds
     const updateIcon = (rec, item, domIcons) => {
       const agent = item.agentSessionAgent || item.agent || ''
       const live = item.contentType === 'agent-session' && domIcons.get(item.id)
@@ -579,7 +549,7 @@ export default function mountGlobalTabs({
       for (const ev of ['pointerdown', 'mousedown', 'click', 'dblclick', 'auxclick']) input.addEventListener(ev, (e) => e.stopPropagation())
       input.addEventListener('keydown', (e) => {
         e.stopPropagation()
-        if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return
+        if (e.isComposing || e.keyCode === 229 || (e.key !== 'Enter' && e.key !== 'Escape')) return
         e.preventDefault()
         finishRename(e.key === 'Enter')
         rec.el.focus()
@@ -640,6 +610,7 @@ export default function mountGlobalTabs({
       const d = dragging
       if (!d) return
       if (!d.el.isConnected || !strip?.contains(d.el)) { endDrag(false); return }
+      if (d.hadButtons && (e.buttons & 1) === 0) { endDrag(true); return }
       const dx = e.clientX - d.startX
       if (!d.active) {
         if (Math.abs(dx) < DRAG_THRESHOLD_PX) return
@@ -723,7 +694,7 @@ export default function mountGlobalTabs({
         strip.className = 'cue-gt-strip'
         strip.setAttribute('role', 'tablist')
         strip.setAttribute('aria-label', t('開いている会話', 'Open chats'))
-        resources.listen(strip, 'wheel', (e) => {
+        strip.addEventListener('wheel', (e) => {
           if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
           if (strip.scrollWidth <= strip.clientWidth) return
           e.preventDefault()
@@ -736,7 +707,7 @@ export default function mountGlobalTabs({
         addBtn.setAttribute('aria-label', addLabel)
         addBtn.title = addLabel
         addBtn.innerHTML = PLUS_SVG
-        resources.listen(addBtn, 'click', (e) => {
+        addBtn.addEventListener('click', (e) => {
           e.preventDefault()
           e.stopPropagation()
           const trigger = document.querySelector('.cue-nc-main')
@@ -781,7 +752,7 @@ export default function mountGlobalTabs({
         + '<span class="cue-gt-color" aria-hidden="true" hidden></span>'
         + `<button type="button" class="cue-gt-close" aria-label="${t('タブを閉じる', 'Close tab')}">${PIN_SVG}${CLOSE_SVG}</button>`
       const recOf = () => tabEls.get(el.dataset.tabId)
-      resources.listen(el, 'contextmenu', (e) => {
+      el.addEventListener('contextmenu', (e) => {
         e.preventDefault()
         e.stopPropagation()
         const rec = recOf()
@@ -791,49 +762,49 @@ export default function mountGlobalTabs({
         const keyboard = e.clientX === 0 && e.clientY === 0
         openTabMenu(rec, keyboard ? box.left : e.clientX, keyboard ? box.bottom : e.clientY)
       })
-      resources.listen(el, 'dblclick', (e) => {
+      el.addEventListener('dblclick', (e) => {
         if (e.target.closest('.cue-gt-close, .cue-gt-rename')) return
         e.preventDefault()
         e.stopPropagation()
         const rec = recOf()
         if (rec) startRename(rec)
       })
-      resources.listen(el, 'pointerdown', (e) => {
+      el.addEventListener('pointerdown', (e) => {
         hideHoverCard()
         if (e.button !== 0 || e.target.closest('.cue-gt-close, .cue-gt-rename') || renaming?.rec?.el === el) return
         if (dragging || e.isPrimary === false) return
-        dragging = { el, pointerId: e.pointerId, startX: e.clientX, startLeft: el.getBoundingClientRect().left, shift: 0, active: false }
+        dragging = { el, pointerId: e.pointerId, startX: e.clientX, startLeft: el.getBoundingClientRect().left, shift: 0, active: false, hadButtons: Boolean(e.buttons & 1) }
       })
-      resources.listen(el, 'pointerenter', (e) => {
+      el.addEventListener('pointerenter', (e) => {
         const rec = recOf()
         if (rec && e.pointerType !== 'touch' && !dragging?.active) queueHoverCard(rec)
       })
-      resources.listen(el, 'pointerleave', hideHoverCard)
+      el.addEventListener('pointerleave', hideHoverCard)
       const closeBtn = el.querySelector('.cue-gt-close')
       for (const ev of ['pointerdown', 'mousedown']) {
-        resources.listen(closeBtn, ev, (e) => e.stopPropagation())
+        closeBtn.addEventListener(ev, (e) => e.stopPropagation())
       }
-      resources.listen(closeBtn, 'click', (e) => {
+      closeBtn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
         const rec = tabEls.get(el.dataset.tabId)
         if (rec) closeGlobalTab(rec.data)
       })
-      resources.listen(el, 'click', (e) => {
+      el.addEventListener('click', (e) => {
         if (e.target.closest('.cue-gt-close, .cue-gt-rename')) return
         e.stopPropagation()
         if (suppressClick) return
         const rec = tabEls.get(el.dataset.tabId)
         if (rec) activateGlobalTab(rec.data)
       })
-      resources.listen(el, 'auxclick', (e) => {
+      el.addEventListener('auxclick', (e) => {
         if (e.button !== 1) return
         e.preventDefault()
         e.stopPropagation()
         const rec = tabEls.get(el.dataset.tabId)
         if (rec) closeGlobalTab(rec.data)
       })
-      resources.listen(el, 'keydown', (e) => {
+      el.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return
         if (e.target.closest('.cue-gt-close, .cue-gt-rename')) return
         e.preventDefault()
@@ -947,9 +918,7 @@ export default function mountGlobalTabs({
       const removed = before.unifiedTabsByWorktree?.[wid]
       if (!removed?.length || !isProjectWorktree(before, wid)) return
       const active = removed.find(tab => isTabActive(before, { ...tab, worktreeId: wid })) || removed[0]
-      const order = tabOrder.includes(active.id)
-        ? tabOrder
-        : collectTabs(before).map(tab => tab.id)
+      const order = collectTabs(before).map(tab => tab.id)
       if (!order.includes(active.id)) return
       // Orca の同期更新が完了してから再確認。別の選択や再オープンを上書きしない。
       queueMicrotask(() => {
@@ -973,13 +942,14 @@ export default function mountGlobalTabs({
       let prev = store.getState?.()
       unsubStore = store.subscribe?.((next) => {
         if (!enabled || stopped || !next) return
-        const changed = next.unifiedTabsByWorktree !== prev?.unifiedTabsByWorktree
+        const immediate = next.unifiedTabsByWorktree !== prev?.unifiedTabsByWorktree
           || next.activeTabId !== prev?.activeTabId
           || next.activeWorktreeId !== prev?.activeWorktreeId
           || next.activeGroupIdByWorktree !== prev?.activeGroupIdByWorktree
-          || next.groupsByWorktree !== prev?.groupsByWorktree
           || next.activeFileId !== prev?.activeFileId
           || next.activeView !== prev?.activeView
+        const changed = immediate
+          || next.groupsByWorktree !== prev?.groupsByWorktree
           || next.agentStatusByPaneKey !== prev?.agentStatusByPaneKey
           || next.agentStatusEpoch !== prev?.agentStatusEpoch
           || next.unreadTerminalTabs !== prev?.unreadTerminalTabs
@@ -1036,6 +1006,17 @@ export default function mountGlobalTabs({
       if (!enabled) { teardown(); return }
       ensureNaming()
       ensureTabCommands()
+      const IGNORED_SIDEBAR_MUTATION = '.cue-closed-row, .cue-date-sep, .cue-hist-own, .tabular-nums, .cue-row-actions'
+      const isRelevantMutation = (r) => {
+        if (bar?.contains(r.target)) return false
+        const el = r.target.nodeType === 1 ? r.target : r.target.parentElement
+        if (el?.closest?.(IGNORED_SIDEBAR_MUTATION)) return false
+        if (r.type === 'childList' && el?.closest?.('[data-sidebar-projects-list]')) {
+          const allIgnored = (nodes) => [...nodes].every((n) => n.nodeType === 1 && n.matches?.(IGNORED_SIDEBAR_MUTATION))
+          if ((r.addedNodes.length || r.removedNodes.length) && allIgnored(r.addedNodes) && allIgnored(r.removedNodes)) return false
+        }
+        return true
+      }
       observer = watchMountedTargets(
         () => {
           const slot = findHostSlot()
@@ -1044,7 +1025,7 @@ export default function mountGlobalTabs({
         `${TAB_GROUP_STRIP_SEL}, ${TITLEBAR_TABS_SEL}, [data-sidebar-projects-list]`,
         { childList: true, subtree: true, characterData: true },
         (records) => {
-          if (records.some((r) => !bar?.contains(r.target))) scheduleRender()
+          if (records.some(isRelevantMutation)) scheduleRender()
         },
         scheduleRender,
       )

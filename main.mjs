@@ -78,28 +78,103 @@ export function findHistoryOpenerChunk(dir) {
   return hits.length === 1 ? { ok: true, file: hits[0] } : { ok: false, file: null }
 }
 
-export function listOrchestrationWorkerSessionIds(options = {}) {
+const DISPATCHED_WORKER_PREFIX = 'You are working inside Orca, a multi-agent IDE. You are a dispatched worker.'
+let domainWorkerCache = { dbPath: '', sig: '', lastRowId: 0, ids: null }
+
+function domainDbPath(orchPath) {
+  return path.join(path.dirname(orchPath), 'agent-session-domain.db')
+}
+
+function isDispatchedWorkerPrompt(sessionId, payloadJson) {
+  if (typeof sessionId !== 'string' || !sessionId || typeof payloadJson !== 'string') return false
+  try {
+    const data = JSON.parse(payloadJson)
+    const blocks = data?.body?.blocks
+    if (!Array.isArray(blocks)) return false
+    const text = blocks
+      .filter((b) => b && typeof b === 'object' && b.type === 'text' && typeof b.text === 'string')
+      .map((b) => b.text)
+      .join('\n')
+    return text.startsWith(DISPATCHED_WORKER_PREFIX)
+      && text.includes(`Your Orca session ID is: orca_session_id:${sessionId}`)
+  } catch {
+    return false
+  }
+}
+
+function fileSig(filePath) {
+  try {
+    const st = fs.statSync(filePath)
+    return `${st.size}:${Math.trunc(st.mtimeMs)}`
+  } catch {
+    return '0'
+  }
+}
+
+function listDomainWorkerSessionIds(DatabaseSync, dbPath, useCache) {
+  if (!fs.existsSync(dbPath)) return { ok: false, sessionIds: [] }
+  const sig = useCache ? `${fileSig(dbPath)}|${fileSig(dbPath + '-wal')}` : ''
+  if (useCache && domainWorkerCache.ids && domainWorkerCache.dbPath === dbPath && domainWorkerCache.sig === sig) {
+    return { ok: true, sessionIds: [...domainWorkerCache.ids] }
+  }
   let db
   try {
-    const DatabaseSync = process.getBuiltinModule?.('node:sqlite')?.DatabaseSync
-    const dbPath = options.dbPath ?? orchestrationDbPath()
-    if (!DatabaseSync || !fs.existsSync(dbPath)) return { ok: false, sessionIds: [] }
     db = new DatabaseSync(dbPath, { readOnly: true })
-    const rows = db.prepare(`SELECT DISTINCT process_incarnation, pane_key FROM worker_terminal_resources
-      WHERE process_incarnation LIKE 'structured:%' OR pane_key LIKE 'structured-agent-session-%'`).all()
-    const sessionIds = new Set()
-    for (const { process_incarnation, pane_key } of rows) {
-      const fromProcess = /^structured:([^:\s]+)$/.exec(process_incarnation)?.[1]
-      const fromPane = /^structured-agent-session-([^:\s]+):/.exec(pane_key)?.[1]
-      if (fromProcess) sessionIds.add(fromProcess)
-      if (fromPane) sessionIds.add(fromPane)
+    const maxRow = db.prepare('SELECT COALESCE(MAX(rowid), 0) AS maxId FROM journal_items').get()
+    const maxId = Number(maxRow?.maxId || 0)
+    const canIncremental = useCache && domainWorkerCache.ids && domainWorkerCache.dbPath === dbPath && maxId >= domainWorkerCache.lastRowId
+    const sinceRowId = canIncremental ? domainWorkerCache.lastRowId : 0
+    const ids = canIncremental ? new Set(domainWorkerCache.ids) : new Set()
+    if (!canIncremental || maxId > sinceRowId) {
+      const rows = db.prepare(`SELECT session_id, payload_json FROM journal_items
+        WHERE rowid > ? AND prompt = 1 AND message_role = 'user'
+          AND payload_json LIKE '%You are working inside Orca, a multi-agent IDE. You are a dispatched worker.%'`).all(sinceRowId)
+      for (const { session_id, payload_json } of rows) {
+        if (isDispatchedWorkerPrompt(session_id, payload_json)) ids.add(session_id)
+      }
     }
-    return { ok: true, sessionIds: [...sessionIds] }
+    if (useCache) domainWorkerCache = { dbPath, sig, lastRowId: maxId, ids }
+    return { ok: true, sessionIds: [...ids] }
   } catch {
     return { ok: false, sessionIds: [] }
   } finally {
     try { db?.close() } catch {}
   }
+}
+
+export function listOrchestrationWorkerSessionIds(options = {}) {
+  const DatabaseSync = process.getBuiltinModule?.('node:sqlite')?.DatabaseSync
+  if (!DatabaseSync) return { ok: false, sessionIds: [] }
+  const dbPath = options.dbPath ?? orchestrationDbPath()
+  const domPath = options.domainDbPath ?? domainDbPath(dbPath)
+  const useCache = !options.dbPath && !options.domainDbPath
+  const sessionIds = new Set()
+  let orchOk = false
+  let db
+  try {
+    if (fs.existsSync(dbPath)) {
+      db = new DatabaseSync(dbPath, { readOnly: true })
+      const rows = db.prepare(`SELECT DISTINCT process_incarnation, pane_key FROM worker_terminal_resources
+        WHERE process_incarnation LIKE 'structured:%' OR pane_key LIKE 'structured-agent-session-%'`).all()
+      for (const { process_incarnation, pane_key } of rows) {
+        const fromProcess = /^structured:([^:\s]+)$/.exec(process_incarnation)?.[1]
+        const fromPane = /^structured-agent-session-([^:\s]+):/.exec(pane_key)?.[1]
+        if (fromProcess) sessionIds.add(fromProcess)
+        if (fromPane) sessionIds.add(fromPane)
+      }
+      orchOk = true
+    }
+  } catch {
+    orchOk = false
+  } finally {
+    try { db?.close() } catch {}
+  }
+  const dom = listDomainWorkerSessionIds(DatabaseSync, domPath, useCache)
+  if (dom.ok) {
+    for (const id of dom.sessionIds) sessionIds.add(id)
+  }
+  if (!orchOk && !dom.ok) return { ok: false, sessionIds: [] }
+  return { ok: true, sessionIds: [...sessionIds] }
 }
 
 function searchSnippet(text, tokens) {
@@ -345,21 +420,6 @@ export function checkOrcaCompat(dir, options = {}) {
     }
   }
   return { ok: remaining.size === 0, skipped: false, fingerprint, missing: [...remaining] }
-}
-
-export function missingUiDependencies(dir) {
-  const root = path.join(dir, 'ui-module-loader')
-  const missing = []
-  try {
-    if (!fs.readFileSync(indexPath(dir), 'utf8').includes('data-uml="1"') ||
-        !fs.existsSync(path.join(root, 'loader.js')) ||
-        !fs.existsSync(path.join(root, 'registry.js'))) missing.push('UI Module Loader')
-  } catch { missing.push('UI Module Loader') }
-  const runtime = path.join(root, 'modules', 'tomate045.ui-runtime')
-  if (['module.json', 'runtime.js', 'runtime.css'].some(name => !fs.existsSync(path.join(runtime, name)))) {
-    missing.push('UI Runtime')
-  }
-  return missing
 }
 
 export default async function activate(orca) {

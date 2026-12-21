@@ -214,6 +214,11 @@ export default function mountEdit({
       // Reveal events refresh the pane. Keep tracking detached editors during edits.
       return edit || !record.target.closest(ROOT)?.closest('[inert], [hidden]')
     })
+    const IGNORED_SUBTREE = '[data-terminal-tab-id], [data-sidebar-projects-list], [data-orca-status-bar], .titlebar'
+    const hasElementNode = (nodes) => {
+      for (const node of nodes) if (node.nodeType === 1) return true
+      return false
+    }
     const affectsControls = (record) => {
       const { target, type, attributeName } = record
       if (!target || target.nodeType !== 1) return false
@@ -222,10 +227,12 @@ export default function mountEdit({
           return target.matches(REWIND) && target.closest(ITEM)
         }
         if (attributeName === 'hidden' || attributeName === 'inert') {
-          return target.matches(ROOT) || target.querySelector(ROOT)
+          return target.matches(ROOT) || Boolean(target.querySelector(ROOT))
         }
-        return target.closest(CHAT)
+        return Boolean(target.closest(CHAT))
       }
+      if (!hasElementNode(record.addedNodes) && !hasElementNode(record.removedNodes)) return false
+      if (target.closest(IGNORED_SUBTREE)) return false
       // Text and tool output can stream inside the chat without changing the composer or rewind controls.
       const parts = target.closest(CHAT) ? EDIT_PARTS : CHAT
       return affectsSelector([record], parts, false)

@@ -7,7 +7,6 @@ export default function mountUsage({
   affectsSelector,
   watchMountedTargets,
   uiLang,
-  t,
 }) {
   // Runtime reads native usage windows.
   whenReady(() => {
@@ -29,7 +28,9 @@ export default function mountUsage({
         fableWeekly: 'Fable', monthly: uiLang() === 'ja' ? '30日' : '30d' }
       if (enabled && ui?.readUsageRows) for (const trigger of document.querySelectorAll('[data-usage-trigger]')) {
         for (const { host, sources, windows } of ui.readUsageRows(trigger)) {
-          const items = windows.map(w => ({ k: Object.hasOwn(labels, w.key) ? labels[w.key] : w.key, v: w.percent,
+          const primaryGroup = windows.find(w => w.group)?.group || ''
+          const visible = primaryGroup ? windows.filter(w => w.group === primaryGroup) : windows
+          const items = visible.map(w => ({ k: Object.hasOwn(labels, w.key) ? labels[w.key] : w.key, v: w.percent,
             used: w.usedPercent, t: ui.formatResetCountdown(w.resetAt) }))
           let row = nativeRows.get(host)
           if (row && (row.mine.previousElementSibling !== sources.at(-1) ||

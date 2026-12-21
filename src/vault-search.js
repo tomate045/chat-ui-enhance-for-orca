@@ -294,7 +294,7 @@ export default function mountSearch({
         }
       }
 
-      let reqId = 0, timer, contextKey, query = '', active = true, composing = false, opening = false
+      let reqId = 0, timer, mergeTimer, contextKey, query = '', active = true, composing = false, opening = false, resultsStale = false
       let rows = [], selected = -1, renderedHits = [], listCache
       const lookupSessions = (scopePaths) => {
         const key = JSON.stringify(scopePaths)
@@ -417,28 +417,56 @@ export default function mountSearch({
         const context = getContext(scope)
         const nextKey = JSON.stringify(context)
         clear.hidden = input.value.length === 0
-        if (nextQuery === query && nextKey === contextKey) return
+        const scopeChanged = nextKey !== contextKey
+        if (nextQuery === query && !scopeChanged) return
         query = nextQuery
         contextKey = nextKey
         const request = ++reqId
         resources.clear(timer)
+        resources.clear(mergeTimer)
+        mergeTimer = null
         panel.hidden = !query
         input.setAttribute('aria-expanded', String(Boolean(query)))
         syncSidebar()
         const terms = searchTerms(query)
-        render([], Boolean(query), terms)
-        if (!query) return
+        if (!query) {
+          resultsStale = false
+          render([], false, terms)
+          return
+        }
+        if (renderedHits.length && !scopeChanged) {
+          resultsStale = true
+          results.setAttribute('aria-busy', 'true')
+          header.textContent = t('検索中…', 'Searching…')
+        } else {
+          resultsStale = false
+          render([], true, terms)
+        }
         const run = () => {
           let pending = 2
           const parts = [undefined, undefined]
           const current = () => active && request === reqId
+          const flush = () => {
+            mergeTimer = null
+            if (!current()) return
+            resultsStale = false
+            const merged = mergeHits(parts[0] || [], parts[1] || [], terms)
+            if (merged.some((hit) => hit.fromSqlite && !hit.structuredSession)) void lookupSessions(context.scopePaths)
+            render(merged, pending > 0, terms, parts.includes(null) && !parts.some(Array.isArray))
+          }
           const complete = (index, hits) => {
             if (!current()) return
             parts[index] = hits
             pending--
-            const merged = mergeHits(parts[0] || [], parts[1] || [], terms)
-            if (merged.some((hit) => hit.fromSqlite && !hit.structuredSession)) void lookupSessions(context.scopePaths)
-            render(merged, pending > 0, terms, parts.includes(null) && !parts.some(Array.isArray))
+            if (pending > 0) {
+              if (Array.isArray(hits)) {
+                resources.clear(mergeTimer)
+                mergeTimer = resources.timeout(flush, 40)
+              }
+            } else {
+              resources.clear(mergeTimer)
+              flush()
+            }
           }
           searchNative(nextQuery, context).then((hits) => complete(0, hits), () => complete(0, null))
           searchSqlite(nextQuery, context, current).then((hits) => complete(1, hits), () => complete(1, null))
@@ -471,6 +499,7 @@ export default function mountSearch({
         if (button) setScope(button)
       }, { signal })
       resources.listen(results, 'click', (event) => {
+        if (resultsStale) return
         const row = event.target.closest('.cue-vs-row')
         if (!row) return
         selectRow(Number(row.dataset.index))
@@ -493,7 +522,7 @@ export default function mountSearch({
         } else if (event.key === 'ArrowUp' && rows.length) {
           selectRow(selected <= 0 ? rows.length - 1 : selected - 1, true)
           input.focus()
-        } else if (event.key === 'Enter' && event.target === input && rows.length) {
+        } else if (event.key === 'Enter' && event.target === input && rows.length && !resultsStale) {
           if (selected < 0) selectRow(0)
           void openHit(renderedHits[selected])
         } else return
@@ -520,6 +549,8 @@ export default function mountSearch({
           active = false
           reqId++
           resources.clear(timer)
+          resources.clear(mergeTimer)
+          mergeTimer = null
           listeners.abort()
           const transfer = box.contains(document.activeElement) || panel.contains(document.activeElement)
           box.remove()

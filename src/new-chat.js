@@ -1162,7 +1162,7 @@ export default function mountNewChat({
         const rawStrip = (home || quickMode) ? (group?.querySelector?.(tabStripSelector) ?? document.querySelector(tabStripSelector)) : false
         const strip = rawStrip ? (!group?.contains?.(rawStrip) ? rawStrip : false) : rawStrip
         const rawGlobalStrip = home ? document.querySelector(globalTabStripSelector) : false
-        const globalStrip = rawGlobalStrip ? (!group?.contains?.(rawGlobalStrip) ? rawGlobalStrip : false) : rawGlobalStrip
+        const globalStrip = (rawGlobalStrip && !group?.contains?.(rawGlobalStrip)) ? rawGlobalStrip : false
         const rawTitlebar = home ? document.querySelector('.titlebar') : false
         const titlebar = rawTitlebar ? (!group?.contains?.(rawTitlebar) ? rawTitlebar : false) : rawTitlebar
         return [

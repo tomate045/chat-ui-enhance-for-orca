@@ -31,7 +31,6 @@ html:root {
   --cue-glyph-xs: 12px; --cue-glyph-sm: 14px; --cue-glyph: 16px; --cue-glyph-lg: 22px; --cue-action: 26px;
   --cue-text-display: 22px;   /* ホームの見出し */
   --cue-h-close: 18px;        /* タブの閉じるボタン */
-  --cue-dot: 6px;             /* 状態の点 */
   --cue-meter-w: 56px; --cue-meter-h: 4px;   /* 使用量のメーター */
   --cue-toast-w: 300px; --cue-home-w: 680px;
   /* 左カラムのグリッド（横）。溝は純正ナビの px-2 と同じ 8。左右対称。
@@ -41,7 +40,6 @@ html:root {
   --cue-side-pad: var(--cue-space-sm);
   --cue-side-icon: var(--cue-glyph);
   --cue-side-gap: var(--cue-space-sm);
-  --cue-side-text: calc(var(--cue-side-pad) + var(--cue-side-icon) + var(--cue-side-gap));
   /* 左カラムのグリッド（縦）。行の高さ 30 ＋ 行間 2 で 32 刻み。小見出しは 24。まとまりの間は 16 */
   --cue-side-row: var(--cue-h-row);
   --cue-side-row-gap: var(--cue-space-2xs);
@@ -1057,7 +1055,7 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 }
 
 /* ---------- Chat UI Enhance のお知らせ（画面の右下に出す。Windows の通知は使わない） ---------- */
-.cue-toasts { position: fixed; right: var(--cue-space-lg); bottom: calc(var(--cue-status-height) + var(--cue-space-lg)); z-index: 2147483000; display: flex; flex-direction: column; gap: var(--cue-space-sm); pointer-events: none; }
+.cue-toasts { position: fixed; right: var(--cue-space-lg); bottom: calc(var(--cue-status-height) + var(--cue-space-lg)); z-index: 100; display: flex; flex-direction: column; gap: var(--cue-space-sm); pointer-events: none; }
 .cue-toast {
   pointer-events: auto; width: var(--cue-toast-w); box-sizing: border-box; padding: var(--cue-space-md) var(--cue-space-lg);
   border-radius: var(--cue-radius-lg); background: var(--cue-paper, var(--popover)); color: var(--foreground);
@@ -1190,7 +1188,7 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 .cue-meter-format .uir-usage-list :is(.warn, .bad) .uir-usage-fill { opacity: 1; }
 
 /* 削除・リネームの確認ダイアログ（右クリックメニューは UI Runtime の .uir-menu / .uir-context をそのまま使う） */
-.cue-confirm { position: fixed; inset: 0; z-index: 2147483001; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / 55%); }
+.cue-confirm { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / 55%); }
 .cue-confirm-box {
   width: min(400px, calc(100vw - 2 * var(--cue-space-lg))); max-height: calc(100vh - 2 * var(--cue-space-lg)); overflow: auto; padding: var(--cue-space-xl);
   border-radius: var(--uir-dialog-radius, var(--radius, 10px));
@@ -1592,7 +1590,7 @@ mark.cue-vs-hl {
 }
 .cue-home-pop-item[aria-checked="true"] .cue-home-pop-check { visibility: visible; }
 @media (forced-colors: active) { .cue-home-pop-check { background: CanvasText; } }
-/* メニュー末尾の操作（新しいワークツリー…）: 区切りは既存の .cue-ctx-sep のまま。選択肢と同じ行の形で、印と文字を一段控えめにし、ホバーで前景へ */
+/* メニュー末尾の操作（新しいワークツリー…）: 区切りは .uir-menu-separator。選択肢と同じ行の形で、印と文字を一段控えめにし、ホバーで前景へ */
 .cue-home-pop-action { color: var(--cue-fg-soft); }
 .cue-home-pop-action .cue-home-pop-icon { color: var(--cue-fg-muted); transition: color var(--cue-ease); }
 .cue-home-pop-action .cue-home-pop-icon svg { color: currentColor; }
@@ -1756,7 +1754,7 @@ html.cue-global-tabs [data-tab-group-strip-id] > :has(> .cue-gt-bar) > :not(.cue
 .cue-gt-tab.cue-menu-open:not([data-active="true"])::before { background: var(--cue-fill-hover); }
 /* ホバーカード（純正の tab-preview）: 題名が切れているときだけ下に出す */
 .cue-gt-hovercard {
-  position: fixed; z-index: 2147483000; box-sizing: border-box; width: 256px; max-width: calc(100vw - 1rem); padding: var(--cue-space-md);
+  position: fixed; z-index: 65; box-sizing: border-box; width: 256px; max-width: calc(100vw - 1rem); padding: var(--cue-space-md);
   display: flex; flex-direction: column; gap: var(--cue-space-sm);
   font-size: var(--cue-text-label); line-height: var(--cue-line-ui); text-align: left; pointer-events: none;
   color: var(--popover-foreground); background: var(--popover); border: 1px solid var(--border); border-radius: var(--radius-md, 8px);
