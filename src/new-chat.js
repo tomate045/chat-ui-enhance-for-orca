@@ -16,6 +16,7 @@ export default function mountNewChat({
   isProjectWorktreeBlocked,
   syncFlatRepoClasses,
   agentIcon,
+  motionMs,
 }) {
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
   whenReady(() => {
@@ -285,8 +286,42 @@ export default function mountNewChat({
       button.setAttribute('aria-expanded', 'false')
       if (restoreFocus && button.isConnected) button.focus({ preventScroll: true })
     }
-    const closeHome = (restoreFocus = false) => {
+    // 送信したあと、入力欄が会話の入力欄の場所へそのまま降りる。動くのは見た目だけの面で、本物の入力欄はすぐ使える。
+    // 会話の画面が 0.5 秒以内に出ないときは、面をその場で消すだけにする。
+    const composers = () => [...document.querySelectorAll('[data-native-chat-root] .native-chat-composer-card')]
+    const carryComposer = (view) => {
+      const duration = motionMs('--cue-dur-morph')
+      const from = duration && view.root.isConnected && view.root.querySelector('.cue-home-card').getBoundingClientRect()
+      if (!from?.width || !view.knownComposers) return
+      const surface = document.createElement('div')
+      surface.className = 'cue-home-carry'
+      surface.setAttribute('aria-hidden', 'true')
+      const place = ({ left, top, width, height }) => ({ left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px' })
+      Object.assign(surface.style, place(from))
+      document.body.append(surface)
+      const deadline = Date.now() + 500
+      const step = () => {
+        if (!surface.isConnected) return
+        const target = composers().find((el) => !view.knownComposers.has(el) && el.getBoundingClientRect().width &&
+          el.checkVisibility?.({ visibilityProperty: true }) !== false)
+        if (!target) {
+          if (Date.now() < deadline) resources.frame(step)
+          else dismiss(surface)
+          return
+        }
+        const easing = 'cubic-bezier(.2, .8, .2, 1)'
+        // 着くまで本物を隠し、重なってから面だけを消す（二重に見せない）
+        target.animate([{ opacity: 0 }, { opacity: 0, offset: .6 }, { opacity: 1, offset: .62 }, { opacity: 1 }], { duration })
+        surface.animate([{ opacity: 1 }, { opacity: 1, offset: .65 }, { opacity: 0 }], { duration, fill: 'forwards' })
+        const animation = surface.animate([place(from), place(target.getBoundingClientRect())], { duration, easing, fill: 'forwards' })
+        const remove = () => surface.remove()
+        animation.finished.then(remove, remove)
+      }
+      resources.frame(step)
+    }
+    const closeHome = (restoreFocus = false, launched = false) => {
       if (!home) return
+      if (launched) carryComposer(home)
       const { root, tab, trigger, anchor, controller, switching } = home
       home = null
       closeMenu()
@@ -360,7 +395,7 @@ export default function mountNewChat({
           if (target.repoId && active.activeRepoId !== target.repoId) active.setActiveRepo?.(target.repoId)
           active.setActiveWorktree(target.wid, target.host, { skipActivationSpawn: true })
         }
-        if (outcome.surface.kind === 'local-terminal' || surfaceReady(state(), before)) onSurfaceReady?.()
+        if (outcome.surface.kind === 'local-terminal' || surfaceReady(state(), before)) onSurfaceReady?.(outcome.surface.kind)
         else onSurfacePending?.(before)
         if (outcome.surface.kind === 'local-terminal') {
           state()?.setActiveTabType?.('terminal', target.wid)
@@ -439,7 +474,7 @@ export default function mountNewChat({
       tab.title = tabLabel
       tab.innerHTML = `<span class="cue-home-tab-icon" aria-hidden="true"></span><span class="cue-home-tab-label">${tabLabel}</span>
         <button type="button" class="cue-home-tab-close" aria-label="${t('新しいチャットを閉じる', 'Close new chat')}">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>`
       const close = tab.querySelector('.cue-home-tab-close')
       const listeners = { signal: view.controller.signal }
@@ -594,20 +629,21 @@ export default function mountNewChat({
       view.submittingDraft = draft
       closeMenu()
       view.busy = true
+      view.knownComposers = new Set(composers())
       syncHome(view)
       const success = await launch(view.target, view.agent, {
         prompt: draft.trim(), model: view.model?.id, effort: view.effort,
-        onSurfaceReady: () => {
+        onSurfaceReady: (kind) => {
           if (home === view) {
             clearSubmittedDraft(view)
-            closeHome()
+            closeHome(false, kind !== 'local-terminal')
           }
         },
         onSurfacePending: (before) => { if (home === view) view.pendingLaunch = before },
       })
       if (success) {
         clearSubmittedDraft(view)
-        if (home === view) closeHome()
+        if (home === view) closeHome(false, true)
         return
       }
       if (home === view) {
@@ -746,10 +782,14 @@ export default function mountNewChat({
       element.style.left = Math.max(4, Math.min(rect.left, innerWidth - element.offsetWidth - 4)) + 'px'
       const below = rect.bottom + 4
       const above = rect.top - element.offsetHeight - 4
-      const top = (below + element.offsetHeight <= innerHeight - 4 || above < 4)
-        ? Math.max(4, Math.min(below, innerHeight - element.offsetHeight - 4))
-        : above
-      element.style.top = top + 'px'
+      const upward = below + element.offsetHeight > innerHeight - 4 && above >= 4
+      element.style.top = (upward ? above : Math.max(4, Math.min(below, innerHeight - element.offsetHeight - 4))) + 'px'
+      if (upward) {
+        // 上に開くときは出方もボタン側から。測った時点で下向きの出方が始まっているので、置き直して始め直す。
+        element.dataset.side = 'top'
+        element.remove()
+        document.body.append(element)
+      }
       ;(items[entries.findIndex((entry) => !entry.action && entry.value === selected)] || items[0]).focus({ preventScroll: true })
     }
     const homePane = () =>
@@ -774,6 +814,12 @@ export default function mountNewChat({
           </div>
         </div>
       </div></div>`
+      // 会話の入力欄と同じ文字の大きさにする（Orca の文字サイズの設定は会話の画面だけが持つ）
+      const appearance = document.querySelector('.native-chat-appearance')
+      if (appearance) for (const name of ['--chat-font-size', '--chat-line-height']) {
+        const value = getComputedStyle(appearance).getPropertyValue(name).trim()
+        if (value) root.style.setProperty(name, value)
+      }
       const input = root.querySelector('.cue-home-input')
       const send = root.querySelector('.cue-home-send')
       const pills = Object.fromEntries([...root.querySelectorAll('[data-cue-home-picker]')].map((button) =>
@@ -823,7 +869,7 @@ export default function mountNewChat({
             syncAddedProject()
             if (home?.busy && home.pendingLaunch && surfaceReady(current, home.pendingLaunch)) {
               clearSubmittedDraft(home)
-              closeHome()
+              closeHome(false, true)
             }
             if (home && !home.opening && !home.busy && !home.awaitingProject &&
                 navigation(current).some((value, index) => value !== home.navigation[index])) closeHome()
@@ -1107,7 +1153,7 @@ export default function mountNewChat({
       else items[(index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length].focus()
     }
     const cleanupOrphans = () => {
-      document.querySelectorAll('.cue-nc-row, .cue-wt-newchat, .cue-home, .cue-home-tab, .cue-home-pop').forEach((el) => el.remove())
+      document.querySelectorAll('.cue-nc-row, .cue-wt-newchat, .cue-home, .cue-home-tab, .cue-home-pop, .cue-home-carry').forEach((el) => el.remove())
     }
     const teardown = () => {
       try {

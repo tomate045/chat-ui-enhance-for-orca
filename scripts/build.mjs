@@ -20,7 +20,7 @@ import mountBoot from '../src/boot.js'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const OUT_FILE = path.join(ROOT, 'assets', 'chat-ui-enhance.js')
 
-export const SCRIPT_VERSION = '2026-12-20.11'
+export const SCRIPT_VERSION = '2026-12-22.1'
 
 const MODULES = [createResources, mountPrefs, createCommon, mountEdit, mountHistory, mountSearch, mountNewChat, mountGlobalTabs, mountUsage, mountBoot]
 

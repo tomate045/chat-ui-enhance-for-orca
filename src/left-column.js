@@ -16,6 +16,13 @@ export default function mountHistory({
   recordError,
   syncFlatRepoClasses,
   sessionActivityAt,
+  sleep,
+  motionMs,
+  motionOffset,
+  slideFrom,
+  trackMoves,
+  loadTabCommands,
+  closeTab,
 }) {
   // 4. 左の一覧に、閉じた会話も並べる（ChatGPT・Claude のように、開いているタブかどうかに関係なく全部出す）
   //    会話は「ワークツリー + セッション ID」で扱う。題名は表示にだけ使う。
@@ -352,7 +359,9 @@ export default function mountHistory({
     // ---- 閉じた会話の行（Orca の行と同じ形を自前で組む。Orca の行は複製しない）----
     // 行を包む div の class は、同じ一覧にある Orca の行に合わせる（字下げを揃えるため）。0 件のとき用に覚えておく
     const WRAP_KEY = 'cue:agent-row-wrap'
-    let wrapClass = store.get(WRAP_KEY, 'min-w-0 ms-2')
+    // CUE が付けた印（非表示など）は写さない。写すと、閉じた会話の行が全部隠れる
+    const hostClasses = (value) => String(value).split(/\s+/).filter((name) => name && !name.startsWith('cue-')).join(' ')
+    let wrapClass = hostClasses(store.get(WRAP_KEY, 'min-w-0 ms-2'))
     const makeRow = (s) => {
       const item = document.createElement('div')
       item.className = (wrapClass ? wrapClass + ' ' : '') + 'cue-closed-row'
@@ -375,12 +384,72 @@ export default function mountHistory({
       setOrder(item, String(order))
     }
 
+    // ---- 押した操作で並びが変わるときの動き（背景の更新では動かさない）----
+    // 会話の行と日付見出しは、同じワークツリーの中で元の位置から移す。Orca が行を消すのは少し後なので、しばらくは次の描画も続きとして動かす。
+    // 下のプロジェクトは仮想リストが高さを測り直してから動くので、transform が書き換わった瞬間に差を埋める。
+    const MOTION_WINDOW_MS = 400
+    const listScroller = () => document.querySelector('[data-sidebar-projects-list] .worktree-sidebar-scrollbar')
+    let settling = null, stopFollowing = null, motionTimer = null
+    const trackList = (wt) => trackMoves(() => [...wt.querySelectorAll('.cue-date-sep, ' + ROW_SEL)]
+      .filter((el) => !el.parentElement.closest(ROW_SEL)), { origin: wt, clip: listScroller(), enterY: -4 })
+    const rowStart = (style) => parseFloat(/translateY\((-?[\d.]+)px\)/.exec(style || '')?.[1])
+    const followProjects = () => {
+      stopFollowing?.()
+      const scroller = listScroller()
+      const duration = motionMs('--cue-dur-move')
+      if (!scroller || !duration) return
+      const VIRTUAL = '[data-worktree-virtual-row]:not([data-worktree-sticky-header-active])'
+      const observer = resources.observer((records) => {
+        const from = new Map(), added = []
+        for (const { type, target, oldValue, addedNodes } of records) {
+          if (type === 'attributes') {
+            if (target.matches(VIRTUAL) && !from.has(target)) from.set(target, rowStart(oldValue))
+          } else for (const node of addedNodes) if (node.nodeType === 1 && node.matches(VIRTUAL)) added.push(node)
+        }
+        let shift = 0
+        for (const [el, start] of from) {
+          const delta = start - rowStart(el.getAttribute('style'))
+          if (!delta) continue   // 数値で読めない行（固定中の見出し）もここで除く
+          shift = delta
+          slideFrom(el, 0, delta + motionOffset(el).y, duration)
+        }
+        // 詰まった分だけ下から新しく描かれる行も、隣と同じだけ動かす
+        if (shift > 0) for (const el of added) if (!from.has(el)) slideFrom(el, 0, shift, duration)
+      })
+      observer.observe(scroller, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'], attributeOldValue: true })
+      stopFollowing = () => { observer.disconnect(); stopFollowing = null }
+    }
+    const endMotion = () => {
+      resources.clear(motionTimer)
+      motionTimer = settling = null
+      stopFollowing?.()
+      document.querySelectorAll('.cue-moving').forEach((el) => el.classList.remove('cue-moving'))
+    }
+    const beginMotion = (wid, wtList = true) => {
+      endMotion()
+      if (!motionMs('--cue-dur-move')) return
+      if (wtList) {
+        const targets = [...document.querySelectorAll(WT_SEL)].filter((wt) => wt.dataset.worktreeId === wid)
+        for (const wt of targets) wt.classList.add('cue-moving')
+        settling = targets.map((wt) => ({ wt, play: trackList(wt) }))
+      }
+      followProjects()
+      motionTimer = resources.timeout(endMotion, MOTION_WINDOW_MS)
+    }
+    const playMotion = () => {
+      for (const entry of settling ?? []) {
+        entry.play()
+        entry.play = trackList(entry.wt)
+      }
+    }
+
     // ---- ピン留め・アーカイブ・日付区切り・折りたたみ・異常終了ドットの既読管理 ----
     const PIN_KEY = 'cue:pinned-sessions'
     const pinnedSet = new Set(store.get(PIN_KEY, []))
     const pinKey = (wid, sid) => `${wid}::${sid}`
     const isPinned = (wid, sid) => pinnedSet.has(pinKey(wid, sid))
     const togglePin = (wid, sid) => {
+      beginMotion(wid)
       const k = pinKey(wid, sid)
       if (pinnedSet.has(k)) pinnedSet.delete(k); else pinnedSet.add(k)
       store.set(PIN_KEY, [...pinnedSet])
@@ -394,12 +463,14 @@ export default function mountHistory({
     const expandedArchiveWts = new Set()
     const isArchiveExpanded = (wid) => expandedArchiveWts.has(wid)
     const toggleArchiveExpand = (wid) => {
+      beginMotion(wid)
       if (expandedArchiveWts.has(wid)) expandedArchiveWts.delete(wid); else expandedArchiveWts.add(wid)
       render()
     }
     const unarchiveSession = (wid, sid, opts = {}) => {
       const k = archiveKey(wid, sid)
       if (!archivedSet.delete(k) && !opts.restorePin) return
+      beginMotion(wid)
       store.set(ARCHIVE_KEY, [...archivedSet])
       if (opts.restorePin) {
         pinnedSet.add(pinKey(wid, sid))
@@ -407,15 +478,38 @@ export default function mountHistory({
       }
       render()
     }
+    // 開いている会話は、純正の確認を経てタブが本当に閉じてからアーカイブする。確認を取り消したら何もしない。
+    const dialogs = () => [...document.querySelectorAll('[role="dialog"]:not([data-cue-home]), [role="alertdialog"]')]
+    const waitForClosed = async (tabId, known) => {
+      let quietSince = Date.now()
+      while (historyActive()) {
+        if (!agentTabs().has(tabId)) return true
+        if (dialogs().some((el) => !known.has(el))) quietSince = Date.now()
+        else if (Date.now() - quietSince > 1500) return false
+        await sleep(50)
+      }
+      return false
+    }
     const archiveSession = (wid, sid, openTabId) => {
       if (!wid || !sid) return
+      if (openTabId && agentTabs().has(openTabId)) {
+        const known = new Set(dialogs())
+        if (!closeSessionTab(openTabId, wid)) return
+        if (agentTabs().has(openTabId)) {
+          void waitForClosed(openTabId, known).then((closed) => { if (closed) archiveClosed(wid, sid) })
+          return
+        }
+      }
+      archiveClosed(wid, sid)
+    }
+    const archiveClosed = (wid, sid) => {
+      beginMotion(wid)
       const k = archiveKey(wid, sid)
       archivedSet.add(k)
       store.set(ARCHIVE_KEY, [...archivedSet])
       const pk = pinKey(wid, sid)
       const wasPinned = pinnedSet.delete(pk)
       if (wasPinned) store.set(PIN_KEY, [...pinnedSet])
-      if (openTabId) closeSessionTab(openTabId)
       render()
       notify({
         title: t('アーカイブしました', 'Archived'),
@@ -433,6 +527,7 @@ export default function mountHistory({
     const bucketFoldKey = (wid, bucket) => `${wid}::${bucket}`
     const isBucketFolded = (wid, bucket) => foldedBuckets.has(bucketFoldKey(wid, bucket))
     const toggleBucketFold = (wid, bucket) => {
+      beginMotion(wid)
       const k = bucketFoldKey(wid, bucket)
       if (foldedBuckets.has(k)) foldedBuckets.delete(k); else foldedBuckets.add(k)
       store.set(FOLD_BUCKET_KEY, [...foldedBuckets])
@@ -563,6 +658,7 @@ export default function mountHistory({
     const cleanupDom = () => {
       cancelModal?.()
       closeMenu()
+      endMotion()
       document.querySelectorAll('.cue-fold-toggle, .cue-closed-row, .cue-date-sep, .cue-hist-own, .cue-history-menu, .cue-confirm, .cue-row-actions').forEach((el) => el.remove())
       const classes = ['cue-flat-folded',
         'cue-pinned', 'cue-status-seen', 'cue-status-shown', 'cue-bucket-hidden', 'cue-archived-hidden', 'cue-menu-open']
@@ -724,17 +820,12 @@ export default function mountHistory({
         // 開いている会話（Orca の行）を特定して、同じ順に並べ替える
         const rank = new Map(ordered.map((s, i) => [s.id, i]))
         if (items.length) {
-          const wc = items[0].item.matches(ROW_SEL) ? '' : items[0].item.className.trim()
+          const wc = items[0].item.matches(ROW_SEL) ? '' : hostClasses(items[0].item.className)
           if (wc !== wrapClass) {
             wrapClass = wc; store.set(WRAP_KEY, wc)
             for (const r of box.querySelectorAll(':scope > .cue-closed-row')) r.className = (wc ? wc + ' ' : '') + 'cue-closed-row' + (r.classList.contains('cue-archived-row') ? ' cue-archived-row' : '')
           }
         }
-        const canCloseTabs = (() => {
-          try {
-            return typeof orca.store?.getState?.()?.closeUnifiedTab === 'function'
-          } catch { return false }
-        })()
         const uniqueSessionIds = new Set()
         const idCounts = new Map()
         for (const s of sessions) idCounts.set(s.id, (idCounts.get(s.id) || 0) + 1)
@@ -775,7 +866,7 @@ export default function mountHistory({
               dotEl.style.display !== 'none')
             if (row.classList.contains('cue-status-shown') !== showDot) row.classList.toggle('cue-status-shown', showDot)
             const hasUnique = !!(t?.sid && t.wid === wid && uniqueSessionIds.has(t.sid))
-            syncRowActions(row, hasUnique ? (canCloseTabs ? 'open' : 'closed') : null)
+            syncRowActions(row, hasUnique ? 'open' : null)
           }
           want = ordered.map((s, i) => [s, useDateSeps ? i * 2 + 1 : i, false]).filter(([s]) => !s._openOnly && !openIds.has(s.id))
         } else {
@@ -877,6 +968,7 @@ export default function mountHistory({
       if (currentFocusedSid !== null || !document.querySelector(`${WT_SEL} ${ROW_SEL}[data-focused-agent-pane="true"]`)) {
         lastFocusedSid = currentFocusedSid
       }
+      playMotion()
       sidebarObserver?.flush?.()
     }
 
@@ -1022,7 +1114,10 @@ export default function mountHistory({
           if (archivedSet.delete(archiveKey(wid, s.id))) store.set(ARCHIVE_KEY, [...archivedSet])
           if (pinnedSet.delete(pinKey(wid, s.id))) store.set(PIN_KEY, [...pinnedSet])
         }
-        if (!historyStopped) render()
+        if (!historyStopped) {
+          if (wid) beginMotion(wid)
+          render()
+        }
       } catch (e) {
         const fixed = ['group', 'home', 'workers'].includes(e.message)
         if (!historyStopped) notify({ title: t('会話を削除できませんでした', 'Could not delete chat'), body: fixed ? t('この会話は Orca の仕組み上、削除できません。', 'This chat cannot be deleted in Orca.') : t('右サイドバーの「Agent」から削除してください。', 'Delete it from the Agent panel in the right sidebar.') })
@@ -1108,7 +1203,7 @@ export default function mountHistory({
         const openTabId = row.closest('.cue-closed-row') ? null : tabIdForSession(s.id, wid)
         if (rowActionBtn.classList.contains('cue-row-close')) {
           closeMenu()
-          if (openTabId) closeSessionTab(openTabId)
+          if (openTabId) closeSessionTab(openTabId, wid)
           return
         }
         if (rowActionBtn.classList.contains('cue-row-menu')) {
@@ -1147,6 +1242,8 @@ export default function mountHistory({
         }
         return
       }
+      // プロジェクトの見出しの開閉は純正に任せ、下のプロジェクトが詰まる動きだけを足す
+      if (e.target.closest('[data-sidebar-projects-list] [data-repo-header-id]') && !e.target.closest('button, a, input')) beginMotion(null, false)
       const head = e.target.closest('[data-worktree-card-hover-trigger]')
       const toggle = head?.querySelector('.cue-fold-toggle')
       const wt = head?.closest(WT_SEL)
@@ -1154,6 +1251,7 @@ export default function mountHistory({
       if (!toggle.contains(e.target) && e.target.closest('button, a, input, textarea, [contenteditable], [role="button"], [data-worktree-title-inline-rename="editing"]')) return
       e.preventDefault(); e.stopPropagation()
       const wid = wt.getAttribute('data-worktree-id')
+      if (!wt.querySelector(SUMMARY)) beginMotion(wid)   // 純正の開閉があるときは、純正の動きに任せる
       if (folded.has(wid)) folded.delete(wid); else folded.add(wid)
       saveFolded()
       render()
@@ -1206,12 +1304,10 @@ export default function mountHistory({
       for (const [tabId, info] of agentTabs()) if (info.sid === sid && info.wid === wid) return tabId
       return null
     }
-    const closeSessionTab = (tabId) => {
-      try {
-        const st = orca.store?.getState?.()
-        if (typeof st?.closeUnifiedTab === 'function') st.closeUnifiedTab(tabId)
-      } catch {}
-      if (!unsubStore) scheduleFetch(200)
+    const closeSessionTab = (tabId, wid) => {
+      const accepted = closeTab(wid, tabId)
+      if (accepted && !unsubStore) scheduleFetch(200)
+      return accepted
     }
     const showOwnMenu = (x, y, s, wid, openTabId, row, returnFocusEl = row) => {
       closeMenu()
@@ -1246,10 +1342,7 @@ export default function mountHistory({
         }))
       }
       if (openTabId) {
-        const st = orca.store?.getState?.()
-        if (typeof st?.closeUnifiedTab === 'function') {
-          closeAndArchive.push(menuItem('cue-ctx-close', CLOSE_ICON, t('タブを閉じる', 'Close tab'), () => closeSessionTab(openTabId)))
-        }
+        closeAndArchive.push(menuItem('cue-ctx-close', CLOSE_ICON, t('タブを閉じる', 'Close tab'), () => closeSessionTab(openTabId, wid)))
       }
       if (!archived && wid) {
         closeAndArchive.push(menuItem('cue-ctx-archive', ARCHIVE_ICON, t('アーカイブ', 'Archive'), () => archiveSession(wid, s.id, openTabId)))
@@ -1498,6 +1591,7 @@ export default function mountHistory({
     })
     const ready = Promise.all([loadOrca().catch(() => {}), features.prefs?.ready]).then(() => {
       historyReady = true
+      loadTabCommands()
       startUpdates()
     })
 

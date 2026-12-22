@@ -7,6 +7,7 @@ export default function mountUsage({
   affectsSelector,
   watchMountedTargets,
   uiLang,
+  motionMs,
 }) {
   // Runtime reads native usage windows.
   whenReady(() => {
@@ -48,8 +49,16 @@ export default function mountUsage({
           }
           const signature = JSON.stringify(items)
           if (row.signature !== signature) {
+            // 前の値から伸び縮みさせる。枠（5h・週など）の並びが変わったときは動かさない。
+            const labels = items.map((item) => item.k).join()
+            const before = row.labels === labels ? [...row.mine.querySelectorAll('.uir-usage-fill')].map((el) => el.getBoundingClientRect().width) : []
             row.mine.replaceChildren(...items.map(usageRow))
             row.signature = signature
+            row.labels = labels
+            const duration = before.length && motionMs('--cue-dur-morph')
+            if (duration) row.mine.querySelectorAll('.uir-usage-fill').forEach((el, i) => {
+              if (before[i] !== undefined) el.animate([{ offset: 0, width: before[i] + 'px' }], { duration, easing: 'cubic-bezier(.2, .8, .2, 1)' })
+            })
           }
           sources.forEach(el => el.classList.add('cue-usage-src'))
           active.add(host)

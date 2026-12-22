@@ -30,9 +30,8 @@ html:root {
   --cue-space-lg: 16px; --cue-space-xl: 24px; --cue-space-2xl: 32px;
   --cue-glyph-xs: 12px; --cue-glyph-sm: 14px; --cue-glyph: 16px; --cue-glyph-lg: 22px; --cue-action: 26px;
   --cue-text-display: 22px;   /* ホームの見出し */
-  --cue-h-close: 18px;        /* タブの閉じるボタン */
   --cue-meter-w: 56px; --cue-meter-h: 4px;   /* 使用量のメーター */
-  --cue-toast-w: 300px; --cue-home-w: 680px;
+  --cue-toast-w: 300px;
   /* 左カラムのグリッド（横）。溝は純正ナビの px-2 と同じ 8。左右対称。
      カラムの内側の端 →（溝）→ 面の線 →（内側）→ アイコン枠 16（14 の絵は中央）→（間）→ 文字の線 = 面 + 32。
      検索欄・新しいチャット・セクション見出し・プロジェクト行・日付見出し・会話行・検索結果はすべてこの線に乗る */
@@ -59,6 +58,8 @@ html:root {
   --cue-focus-inset: inset 0 0 0 1.5px var(--ring, currentColor);   /* はみ出すと切れる場所（一覧の行など）用 */
   /* 操作への反応、短い切替、色の復帰、面の展開 */
   --cue-dur-quick: 90ms; --cue-dur-swap: 120ms; --cue-dur-base: 150ms; --cue-dur-panel: 180ms;
+  /* 位置の移動（一覧・タブ）と、画面をまたぐつながり（入力欄・メーター）。動かすのは common.js */
+  --cue-dur-move: 200ms; --cue-dur-morph: 280ms;
   --cue-rise: 4px; --cue-scale: .98;
   --cue-ease-std: cubic-bezier(.4, 0, .2, 1);   /* Orca の既定と同じ */
   --cue-ease-out: cubic-bezier(.2, .8, .2, 1);
@@ -86,6 +87,7 @@ html:root {
 html:root {
   --cue-desk: #f3f3f4;
   --cue-paper: #ffffff;
+  --cue-selected: #ffffff;   /* 選んでいる場所・切り替えのつまみ */
   --cue-vs-hl-mix: 24%;   /* 左サイドバーの検索で一致した語の下地（注意色の割合） */
   --cue-warn: #9a5b00; --cue-danger: #b8301a; --cue-danger-solid: #c4321b;
   --cue-shadow-lift: 0 0 0 1px var(--cue-hair), 0 1px 2px rgb(0 0 0 / .05);
@@ -96,6 +98,7 @@ html:root {
 html.dark:root {
   --cue-desk: #141416;
   --cue-paper: #1d1d20;
+  --cue-selected: #2a2a2e;   /* ホバーの面（背景 + 5%）より明るくする。パネルの色のままだとホバーより暗く、選択が沈んで見える */
   --cue-vs-hl-mix: 28%;
   --cue-warn: #f2b84b; --cue-danger: #f87171; --cue-danger-solid: #c4321b;
   --cue-shadow-lift: 0 0 0 1px var(--cue-hair), 0 1px 2px rgb(0 0 0 / .3);
@@ -168,7 +171,7 @@ html.dark:root {
   border-radius: var(--cue-radius-md) var(--cue-radius-md) 0 0 !important;
   background: transparent !important;
   isolation: isolate;   /* ホバーの面（::before）を中身の下に敷く */
-  padding-inline: 10px 6px !important;   /* タブ共通: 左 10（角丸 8 との余裕）・右 6（閉じるボタンの絵まで 9 で左右対称）。純正の余白は使わない */
+  padding-inline: 10px 6px !important;   /* タブ共通: 左 10（角丸 8 との余裕）・右 6（閉じるボタンの絵まで 10 で左右対称）。純正の余白は使わない */
   padding-bottom: var(--cue-tab-foot) !important;
   gap: var(--cue-space-sm) !important;
   font-size: var(--cue-text-label);   /* 純正の text-xs と同じ 12 */
@@ -250,7 +253,7 @@ nav:has([data-app-rail-item]) > .flex-1.justify-between.pt-2 { padding-top: calc
 [data-bot-sidebar-chat] > span.truncate { color: inherit !important; }
 [data-bot-sidebar-chat]:hover { color: var(--foreground) !important; }
 [data-bot-sidebar-chat]:is([aria-current="page"], [aria-current="true"]) {
-  background: var(--cue-paper) !important;
+  background: var(--cue-selected) !important;
   box-shadow: var(--cue-shadow-selected);
   color: var(--foreground) !important;
 }
@@ -653,7 +656,7 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
 }
 .right-sidebar-activity-strip button[data-activity-item-id]:hover { background: var(--cue-fill-hover); }
 .right-sidebar-activity-strip button[data-activity-item-id][aria-current]:not([aria-current="false"]) {
-  background: var(--cue-paper) !important;
+  background: var(--cue-selected) !important;
   /* 29px の帯に 28px のボタンが入るため、枠は内側に描く。 */
   box-shadow: var(--cue-shadow-selected);
 }
@@ -671,7 +674,7 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
     transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease);
   }
   & [role="radiogroup"] > button[data-state="on"] {
-    background: var(--cue-paper) !important;
+    background: var(--cue-selected) !important;
     color: var(--foreground) !important;
     box-shadow: var(--cue-shadow-lift) !important;
   }
@@ -702,16 +705,19 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
     transition: background-color var(--cue-ease);
   }
   & .ai-vault-session-row > div:hover { background: var(--cue-fill-hover) !important; }
+  /* 選択中は左の一覧と同じ。面は角丸の内側だけに描く */
+  & .ai-vault-session-row[data-selected=true] { background: transparent !important; box-shadow: none !important; }
+  & .ai-vault-session-row[data-selected=true] > div { background: var(--cue-selected) !important; box-shadow: var(--cue-shadow-selected); }
 
   /* 読み込み中の骨組み: 背景の上で見えるように */
   & .bg-sidebar-accent { background: var(--cue-fill-press) !important; }
   & .bg-sidebar-accent\/75 { background: var(--cue-fill-hover) !important; }
 }
 
-/* 設定の左メニュー: 選択中をパネルに */
+/* 設定の左メニュー: 選択中は左の一覧と同じ面と内側の線 */
 .settings-view-shell > aside button[aria-current="page"] {
-  background: var(--cue-paper) !important;
-  box-shadow: var(--cue-shadow-line) !important;
+  background: var(--cue-selected) !important;
+  box-shadow: var(--cue-shadow-selected) !important;
   --tw-ring-shadow: 0 0 #0000 !important;
 }
 
@@ -778,20 +784,19 @@ button:is([aria-label="クイックコマンドを追加"], [aria-label="Add Qui
   box-shadow: none !important; border-color: transparent !important;
 }
 
-/* 左端のアイコン列: 選択中をパネルのチップに */
+/* 左端のアイコン列: 選択中は左の一覧と同じ面と内側の線 */
 button[data-app-rail-item] { transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease); }
 button[data-app-rail-item]:is([aria-current="page"], [aria-pressed="true"]) {
-  background: var(--cue-paper) !important;
-  box-shadow: var(--cue-shadow-line);
+  background: var(--cue-selected) !important;
+  box-shadow: var(--cue-shadow-selected);
   color: var(--foreground) !important;
 }
 
-/* 選択中の行（モデル選択・パレット・セッション一覧）: 枠線をやめ、薄い面だけに */
+/* キーボードで選んでいる候補（モデル選択・パレット）: 枠線をやめ、薄い面だけに */
 [data-slot=command-item].jump-palette-item[data-selected=true],
 [role=option].jump-palette-item[data-selected=true],
 .jump-palette-command [data-slot=command-item][data-selected=true],
-.jump-palette-command [role=option][data-selected=true],
-.ai-vault-session-row[data-selected=true] {
+.jump-palette-command [role=option][data-selected=true] {
   --jump-palette-selection-surface: var(--cue-fill-hover) !important;
   background: var(--cue-fill-hover) !important;
   box-shadow: none !important;
@@ -897,7 +902,7 @@ button[data-floating-terminal-toggle]:hover { color: var(--foreground) !importan
    状態の特定は left-column.js の STATUS_DOT と合わせ、子の件数や時刻には触れない。 */
 .compact-agent-row[data-workspace-agent-row] {
   & > :is(.cue-icon, [data-agent-icon], span.inline-flex.shrink-0[title]:not(.items-center)) {
-    flex: none; width: var(--cue-side-icon); justify-content: center; opacity: .8;
+    flex: none; width: var(--cue-side-icon); justify-content: center;
     & :is(svg, img) { width: var(--cue-glyph-sm) !important; height: var(--cue-glyph-sm) !important; object-fit: contain; }
   }
   &.cue-status-shown > :is(.cue-icon, [data-agent-icon], span.inline-flex.shrink-0[title]:not(.items-center)) { display: none !important; }
@@ -920,6 +925,7 @@ button[data-floating-terminal-toggle]:hover { color: var(--foreground) !importan
 .compact-agent-row[data-workspace-agent-row] > .cue-row-actions {
   display: none; align-items: center; gap: var(--cue-space-2xs); flex: none;
   margin-right: calc((var(--cue-h-mini) - var(--cue-glyph-sm)) / -2);   /* 端のボタンの絵の右端を時刻の右端（面 − 8）に揃える */
+  &:has(> .cue-row-close) { margin-right: calc((var(--cue-h-mini) - var(--cue-glyph-xs)) / -2); }
 }
 .compact-agent-row[data-workspace-agent-row]:is(:hover, :focus-within, .cue-menu-open):has(> .cue-row-actions) > span.tabular-nums {
   display: none !important;
@@ -931,18 +937,19 @@ button[data-floating-terminal-toggle]:hover { color: var(--foreground) !importan
   display: inline-flex; align-items: center; justify-content: center;
   width: var(--cue-h-mini); height: var(--cue-h-mini); padding: 0; border: 0; border-radius: var(--cue-radius-sm);
   background: transparent; color: var(--cue-fg-muted);
-  cursor: pointer; transition: background-color var(--cue-ease), color var(--cue-ease);
+  cursor: pointer; transition: background-color var(--cue-ease), color var(--cue-ease), scale var(--cue-ease);
 }
 .cue-row-btn svg { width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); flex: none; }
+.cue-row-close svg { width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); }   /* × はどこでも 20 の面に 12 の絵 */
 .cue-row-btn:is(:hover, :focus-visible) {
   background: var(--cue-fill-press);
   color: var(--foreground);
   outline: none;
 }
 .cue-row-btn:focus-visible { box-shadow: var(--cue-focus); }
-/* 開いている会話: パネルの色。枠は内側に引く（右端まで広げても切れない） */
+/* 開いている会話: 選択の面。枠は内側に引く（右端まで広げても切れない） */
 .compact-agent-row[data-workspace-agent-row][data-focused-agent-pane="true"] {
-  background: var(--cue-paper) !important;
+  background: var(--cue-selected) !important;
   box-shadow: var(--cue-shadow-selected);
   color: var(--foreground) !important;
 }
@@ -954,7 +961,7 @@ button[data-floating-terminal-toggle]:hover { color: var(--foreground) !importan
 .cue-fold-toggle {
   display: inline-grid; place-items: center; flex: none;
   width: var(--cue-h-mini); height: var(--cue-h-mini);
-  border-radius: var(--cue-radius-xs); color: var(--muted-foreground);
+  border-radius: var(--cue-radius-sm); color: var(--muted-foreground);
   cursor: pointer; background: transparent;
   &::before {
     content: ""; width: var(--cue-glyph-sm); height: var(--cue-glyph-sm);
@@ -1025,7 +1032,7 @@ button[data-sidebar-section-fold]:hover ~ [data-sidebar-section-title] + span:ha
 [data-activity-virtual-list] [data-worktree-card-surface]:hover { background: var(--cue-fill-hover) !important; }
 [data-activity-virtual-list] [data-worktree-card-surface][data-worktree-card-selected="true"],
 [data-activity-virtual-list] [data-worktree-card-surface][data-current="true"] {
-  background: var(--cue-paper) !important;
+  background: var(--cue-selected) !important;
   box-shadow: var(--cue-shadow-selected) !important;
 }
 /* 最後のメッセージの抜粋: 本文の太字やコードの枠は持ち込まず、控えめな地の文として 2 行まで */
@@ -1068,12 +1075,15 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 .cue-toast-body { max-height: 50vh; overflow-y: auto; overflow-wrap: anywhere; margin-top: var(--cue-space-2xs); color: var(--muted-foreground); font-size: var(--cue-text-label); line-height: var(--cue-line-label); white-space: pre-line; }
 .cue-toast-actions { display: flex; justify-content: flex-end; gap: var(--cue-space-sm); margin-top: var(--cue-space-md); }
 .cue-toast-actions button {
-  height: var(--cue-h-row); padding: 0 var(--cue-space-md); border-radius: var(--cue-radius-md); border: 0; cursor: pointer;
+  height: var(--cue-h-icon); padding: 0 var(--cue-space-md); border-radius: var(--cue-radius-md); border: 0; cursor: pointer;
   font: inherit; font-size: var(--cue-text-label); background: transparent; color: var(--muted-foreground);
+  transition: background-color var(--cue-ease), color var(--cue-ease);
 }
 .cue-toast-actions button:hover { background: var(--cue-fill-hover); color: var(--foreground); }
 .cue-toast-actions button[data-primary] { background: var(--primary); color: var(--primary-foreground); }
 .cue-toast-actions button[data-primary]:hover { background: color-mix(in srgb, var(--primary) 88%, transparent); }
+.cue-toast-actions button:active { background: var(--cue-fill-press); }
+.cue-toast-actions button[data-primary]:active { background: color-mix(in srgb, var(--primary) 78%, transparent); }
 @keyframes cue-toast-in { from { opacity: 0; transform: translateY(var(--cue-rise)) scale(var(--cue-scale)); } }
 
 /* 書き換えてやり直す：Orca の「ここに巻き戻す」は隠して鉛筆ボタンから使う（ボタン自体は裏で押す） */
@@ -1086,8 +1096,12 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
   color: var(--muted-foreground); font-size: var(--cue-text-label); line-height: var(--cue-line-ui);
 }
 .cue-editbar span { flex: 1; min-width: 0; }
-.cue-editbar button { flex: none; padding: var(--cue-space-xs) var(--cue-space-md); border-radius: var(--cue-radius-md); font-size: var(--cue-text-label); color: var(--foreground); }
-.cue-editbar button:hover { background: var(--cue-fill-press); }
+.cue-editbar button {
+  flex: none; height: var(--cue-h-icon); padding: 0 var(--cue-space-md); border-radius: var(--cue-radius-md); font-size: var(--cue-text-label); color: var(--foreground);
+  cursor: pointer; transition: background-color var(--cue-ease);
+}
+.cue-editbar button:hover { background: var(--cue-fill-hover); }
+.cue-editbar button:active { background: var(--cue-fill-press); }
 /* 発言下の操作行。ホバー時も通常のレイアウトに含め、折り返した分も Orca が計測できるようにする。
    表示・非表示は純正の hover / focus-visible に従い、常時表示と編集中だけ上書きする。 */
 .cue-actrow { transition: opacity var(--cue-ease); }
@@ -1164,6 +1178,7 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 
 /* 下の使用量表示：ラベル・メーター・%・残り時間。文字の色は元のまま、使用率が高いときだけ色を変える */
 [data-usage-trigger]:has(.cue-usage) > span.text-muted-foreground:first-child { display: none !important; }
+[data-usage-trigger]:has(.cue-usage) { gap: var(--cue-space-xl) !important; }   /* サービスの間は、同じサービスの枠同士（12）より広く空ける */
 .cue-usage-src { display: none !important; }
 .cue-usage { display: inline-flex; align-items: center; gap: var(--cue-space-md); line-height: var(--cue-line-ui); font-size: var(--cue-text-meta); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cue-u { display: inline-flex; align-items: center; gap: var(--cue-space-sm); }
@@ -1200,10 +1215,17 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 .cue-confirm-name { margin-top: var(--cue-space-sm); font-size: var(--cue-text-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cue-confirm-body { margin-top: var(--cue-space-xs); font-size: var(--cue-text-body); opacity: .7; }
 .cue-confirm-actions { display: flex; justify-content: flex-end; gap: var(--cue-space-sm); margin-top: var(--cue-space-lg); }
-.cue-confirm-actions button { height: var(--cue-h-btn-lg); padding: 0 var(--cue-space-md); border-radius: var(--cue-radius-md); font-size: var(--cue-text-body); border: 1px solid var(--cue-hair); background: transparent; color: inherit; }
+.cue-confirm-actions button { height: var(--cue-h-btn-lg); padding: 0 var(--cue-space-md); border-radius: var(--cue-radius-md); font-size: var(--cue-text-body); border: 1px solid var(--cue-hair); background: transparent; color: inherit; cursor: pointer; transition: background-color var(--cue-ease); }
+.cue-confirm-actions button:hover { background: var(--cue-fill-hover); }
+.cue-confirm-actions button:active { background: var(--cue-fill-press); }
 .cue-confirm-actions button:focus-visible { outline: none; box-shadow: var(--cue-focus); }   /* フォーカスは 1.5px の輪 */
-.cue-confirm-actions .cue-confirm-ok { background: var(--cue-danger-solid); border-color: var(--cue-danger-solid); color: #fff; }
-.cue-confirm-actions .cue-rename-ok { background: var(--primary, #111); border-color: var(--primary, #111); color: var(--primary-foreground, #fff); }
+.cue-confirm-actions .cue-confirm-ok { --cue-solid: var(--cue-danger-solid); color: #fff; }
+.cue-confirm-actions .cue-rename-ok { --cue-solid: var(--primary, #111); color: var(--primary-foreground, #fff); }
+.cue-confirm-actions :is(.cue-confirm-ok, .cue-rename-ok) {
+  background: var(--cue-solid); border-color: transparent;
+  &:hover { background: color-mix(in srgb, var(--cue-solid) 88%, var(--dialog-surface, var(--background))); }
+  &:active { background: color-mix(in srgb, var(--cue-solid) 78%, var(--dialog-surface, var(--background))); }
+}
 .cue-rename-input {
   width: 100%; box-sizing: border-box; margin-top: var(--cue-space-md); height: var(--cue-h-btn-lg); padding: 0 var(--cue-space-md);
   border-radius: var(--cue-radius-md); border: 1px solid var(--cue-hair);
@@ -1260,10 +1282,10 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
   margin: calc(-1 * var(--cue-space-2xs)) calc((var(--cue-h-mini) - var(--cue-glyph-xs)) / -2) calc(-1 * var(--cue-space-2xs)) 0;   /* 右: 絵の右端を面 − 8 に */
   border: 0; border-radius: var(--cue-radius-sm); background: transparent;
   color: var(--cue-fg-muted); cursor: pointer;
-  transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease);
+  transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease), scale var(--cue-ease);
 }
 .cue-vs-clear svg { width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); }
-.cue-vs-clear:hover { background: var(--cue-fill-hover); color: var(--foreground); }
+.cue-vs-clear:hover { background: var(--cue-fill-press); color: var(--foreground); }
 .cue-vs-clear:focus-visible { outline: none; color: var(--foreground); box-shadow: var(--cue-focus); }
 .cue-vs-clear[hidden] { display: none; }
 
@@ -1286,7 +1308,7 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 }
 .cue-vs-scope-btn:hover { color: var(--foreground); }
 .cue-vs-scope-btn[data-state="on"],
-.cue-vs-scope-btn[aria-checked="true"] { background: var(--cue-paper); color: var(--foreground); box-shadow: var(--cue-shadow-lift); }
+.cue-vs-scope-btn[aria-checked="true"] { background: var(--cue-selected); color: var(--foreground); box-shadow: var(--cue-shadow-lift); }
 .cue-vs-scope-btn:focus-visible { outline: none; box-shadow: var(--cue-focus); }
 
 .cue-vs-results {
@@ -1312,13 +1334,13 @@ button[data-app-rail-item="activity"]:has(> span > svg.lucide-bell) {
 }
 .cue-vs-row:hover { background: var(--cue-fill-hover); }
 .cue-vs-row:active { background: var(--cue-fill-press); }
-/* 選択中 = パネルの色（タブ・切り替えの選択中と同じ見え方） */
+/* 選択中 = 会話の行と同じ選択の面 */
 .cue-vs-row.cue-vs-row-selected,
-.cue-vs-row[aria-selected="true"] { background: var(--cue-paper); box-shadow: var(--cue-shadow-selected); }
+.cue-vs-row[aria-selected="true"] { background: var(--cue-selected); box-shadow: var(--cue-shadow-selected); }
 .cue-vs-row:focus-visible { outline: none; box-shadow: var(--cue-focus-inset); }
 .cue-vs-row-top { display: flex; align-items: center; gap: var(--cue-side-gap); min-width: 0; }
 /* 印はアイコン枠（検索欄の虫眼鏡と同じ列）に 14 の絵を置く */
-.cue-vs-agent { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--cue-side-icon); height: var(--cue-side-icon); opacity: .85; }
+.cue-vs-agent { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--cue-side-icon); height: var(--cue-side-icon); }
 .cue-vs-agent svg, .cue-vs-agent img { width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); }
 .cue-vs-title {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1379,7 +1401,7 @@ mark.cue-vs-hl {
   margin-left: auto; min-width: 0; max-width: 45%; display: inline-flex; align-items: center; gap: var(--cue-space-xs);
   color: var(--cue-fg-faint); transition: color var(--cue-ease);
 }
-.cue-nc-dest-agent { flex: none; width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); display: inline-flex; align-items: center; justify-content: center; opacity: .75; }
+.cue-nc-dest-agent { flex: none; width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); display: inline-flex; align-items: center; justify-content: center; }
 .cue-nc-dest-agent :is(svg, img) { width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); object-fit: contain; }
 .cue-nc-dest-agent[hidden], .cue-nc-dest[hidden] { display: none; }
 .cue-nc-dest-wt {
@@ -1399,7 +1421,7 @@ mark.cue-vs-hl {
   position: relative; display: none; align-items: center; justify-content: center; flex: none;
   width: var(--cue-h-mini); height: var(--cue-h-mini); padding: 0; margin: 0; border: 0; border-radius: var(--cue-radius-sm);
   background: transparent; color: var(--cue-fg-muted); cursor: pointer; outline: none;
-  transition: opacity var(--cue-dur-quick) var(--cue-ease-out), background-color var(--cue-ease), color var(--cue-ease);
+  transition: opacity var(--cue-dur-quick) var(--cue-ease-out), background-color var(--cue-ease), color var(--cue-ease), scale var(--cue-ease);
 }
 .cue-wt-newchat svg { width: var(--cue-glyph-sm); height: var(--cue-glyph-sm); flex: none; stroke-width: 1.5; pointer-events: none; }
 [data-worktree-card-surface]:is(:has([data-worktree-card-hover-trigger]:is(:hover, :focus-within)), .cue-nc-open)
@@ -1434,11 +1456,11 @@ mark.cue-vs-hl {
    畳んでいて会話が隠れているときだけ会話行と同じ白カードで現在地を示す */
 [data-repo-header-id].cue-flat-active .font-semibold { color: var(--foreground); }
 [data-repo-header-id].cue-flat-active[aria-expanded="false"] {
-  background: var(--cue-paper) !important;
+  background: var(--cue-selected) !important;
   box-shadow: var(--cue-shadow-selected);
 }
 [data-repo-header-id].cue-flat-active[aria-expanded="false"]:hover [data-repo-header-actions] {
-  background: var(--cue-paper) !important;
+  background: var(--cue-selected) !important;
 }
 [data-repo-header-id].cue-worktree-blocked [data-repo-header-actions] > [data-repo-header-action]:has(.lucide-plus) {
   display: none !important;
@@ -1467,7 +1489,8 @@ mark.cue-vs-hl {
   container: cue-home / inline-size;
 }
 .cue-home-inner {
-  box-sizing: border-box; width: 100%; max-width: var(--cue-home-w); margin-block: auto;   /* 縦の中央。高さが足りなければ上から並ぶ（切れない） */
+  box-sizing: border-box; width: 100%; max-width: calc(var(--chat-content-max-width, 46rem) + 2 * var(--cue-composer-edge) + 2 * var(--cue-space-xl));    /* カードの幅 = 会話の入力欄 */
+  margin-block: auto;   /* 縦の中央。高さが足りなければ上から並ぶ（切れない） */
   padding: 0 var(--cue-space-xl);
   transition: opacity var(--cue-dur-swap) var(--cue-ease-out), transform var(--cue-dur-swap) var(--cue-ease-out);
 }
@@ -1488,15 +1511,15 @@ mark.cue-vs-hl {
   cursor: text; transition: box-shadow var(--cue-ease);
 }
 .cue-home-card:focus-within {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 20%, transparent), 0 4px 16px -8px rgb(0 0 0 / .16);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 20%, transparent), var(--cue-shadow-lift-soft);
 }
 .cue-home-input {
   display: block; box-sizing: border-box; width: 100%;
   min-height: calc(2lh + var(--cue-space-md) + var(--cue-space-xs)); max-height: 220px;   /* 2 行と上下の余白から。高さは JS が中身に合わせる */
-  margin: 0; padding: var(--cue-space-md) calc(var(--cue-space-md) + var(--cue-space-sm)) var(--cue-space-xs);   /* 文字の左は下の帯のピルのアイコン（帯 md ＋ ピル sm）にそろえる */
+  margin: 0; padding: var(--cue-space-md) var(--cue-composer-edge) var(--cue-space-xs);   /* 文字の左は下の帯のピルのアイコン（帯 sm ＋ ピル sm）にそろえる */
   border: 0; outline: none; box-shadow: none; background: transparent; resize: none; overflow-y: auto;
   -webkit-appearance: none; appearance: none;
-  font: inherit; font-size: var(--cue-text-title); font-weight: 400; line-height: 1.6; letter-spacing: var(--cue-tracking-read); color: var(--foreground);
+  font: inherit; font-size: var(--chat-font-size, var(--cue-text-body)); font-weight: 400; line-height: var(--chat-line-height, var(--cue-line-body)); letter-spacing: var(--cue-tracking-read); color: var(--foreground);
   field-sizing: content;   /* JS の高さ調整が入る前も、対応ブラウザでは中身に合わせて伸びる */
 }
 .cue-home-input::placeholder { color: var(--cue-fg-faint); opacity: 1; }
@@ -1504,7 +1527,7 @@ mark.cue-vs-hl {
 /* 下の帯: 左にワークツリー、右にエージェント・モデル・推論・送信。幅が足りなければ右の組が次の段へ */
 .cue-home-bar {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--cue-space-xs) var(--cue-space-sm); min-width: 0;
-  padding: var(--cue-space-sm) var(--cue-space-sm) var(--cue-space-sm) var(--cue-space-md); cursor: default;
+  padding: var(--cue-space-sm); cursor: default;
 }
 .cue-home-bar-left, .cue-home-bar-right { display: flex; align-items: center; gap: var(--cue-space-2xs); min-width: 0; }
 .cue-home-bar-left { flex: 1 1 auto; }
@@ -1538,7 +1561,7 @@ mark.cue-vs-hl {
   flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
   width: var(--cue-h-btn-lg); height: var(--cue-h-btn-lg); margin: 0 0 0 var(--cue-space-xs); padding: 0; border: 0; border-radius: 50%;
   background: var(--foreground); color: var(--cue-paper); cursor: pointer; outline: none;
-  transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease), opacity var(--cue-ease);
+  transition: background-color var(--cue-ease), color var(--cue-ease), box-shadow var(--cue-ease), opacity var(--cue-ease), scale var(--cue-ease);
 }
 .cue-home-send svg { width: var(--cue-glyph); height: var(--cue-glyph); flex: none; stroke-width: 1.75; pointer-events: none; }
 .cue-home-send:hover:not(:disabled, [data-busy="true"], [data-empty="true"]) { background: color-mix(in srgb, var(--foreground) 86%, var(--cue-paper)); }
@@ -1628,11 +1651,11 @@ mark.cue-vs-hl {
 .cue-home-tab-label { flex: 1 1 auto; min-width: 0; overflow-x: clip; overflow-y: visible; text-overflow: ellipsis; white-space: nowrap; }
 .cue-home-tab-close {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: var(--cue-h-close); height: var(--cue-h-close); margin: 0 0 0 calc(-1 * var(--cue-space-xs)); padding: 0; border: 0; border-radius: var(--cue-radius-xs);   /* 題名との間は 4 */
+  width: var(--cue-h-mini); height: var(--cue-h-mini); margin: 0 0 0 calc(-1 * var(--cue-space-xs)); padding: 0; border: 0; border-radius: var(--cue-radius-sm);   /* 題名との間は 4 */
   background: transparent; color: var(--cue-fg-muted); -webkit-app-region: no-drag; cursor: pointer; outline: none;
-  transition: background-color var(--cue-ease), color var(--cue-ease);
+  transition: background-color var(--cue-ease), color var(--cue-ease), scale var(--cue-ease);
 }
-.cue-home-tab-close svg { width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); flex: none; stroke-width: 1.75; pointer-events: none; }
+.cue-home-tab-close svg { width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); flex: none; stroke-width: 2; pointer-events: none; }
 .cue-home-tab-close:hover { background: var(--cue-fill-press); color: var(--foreground); }
 .cue-home-tab-close:focus-visible { box-shadow: var(--cue-focus); color: var(--foreground); }
 .cue-home-tab[data-busy="true"] .cue-home-tab-close { visibility: hidden; pointer-events: none; }
@@ -1704,9 +1727,9 @@ html.cue-global-tabs [data-tab-group-strip-id] > :has(> .cue-gt-bar) > :not(.cue
 }
 .cue-gt-close {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: var(--cue-h-close); height: var(--cue-h-close); margin: 0 0 0 calc(-1 * var(--cue-space-xs)); padding: 0; border: 0; border-radius: var(--cue-radius-xs);   /* 題名との間は 4 */
+  width: var(--cue-h-mini); height: var(--cue-h-mini); margin: 0 0 0 calc(-1 * var(--cue-space-xs)); padding: 0; border: 0; border-radius: var(--cue-radius-sm);   /* 題名との間は 4 */
   background: transparent; color: var(--cue-fg-muted); -webkit-app-region: no-drag; cursor: pointer; outline: none;
-  opacity: 0; transition: opacity var(--cue-ease), background-color var(--cue-ease), color var(--cue-ease);
+  opacity: 0; transition: opacity var(--cue-ease), background-color var(--cue-ease), color var(--cue-ease), scale var(--cue-ease);
 }
 /* 非表示時はボタンと gap を題名の幅から差し引かず、題名側の右余白でタブ右端まで 10（左と同じ）に揃える（箱の padding は変えず縮小幅を均一に保つ）。 */
 .cue-gt-tab:not(:hover, :focus-within, [data-active="true"]) .cue-gt-title,
@@ -1719,7 +1742,7 @@ html.cue-global-tabs [data-tab-group-strip-id] > :has(> .cue-gt-bar) > :not(.cue
 }
 .cue-gt-tab:is(:hover, :focus-within) .cue-gt-close,
 .cue-gt-strip:not(:has(> .cue-home-tab)) > .cue-gt-tab[data-active="true"] .cue-gt-close { opacity: 1; }
-.cue-gt-close svg { width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); flex: none; stroke-width: 1.75; pointer-events: none; }
+.cue-gt-close svg { width: var(--cue-glyph-xs); height: var(--cue-glyph-xs); flex: none; stroke-width: 2; pointer-events: none; }
 /* ピン留めは純正と同じく閉じるボタンの位置にピンを常に出し、ボタンに乗ったときだけ × に替える */
 .cue-gt-close .cue-gt-pin,
 .cue-gt-tab[data-pinned="true"] .cue-gt-close:not(:hover, :focus-visible) svg:not(.cue-gt-pin) { display: none; }
@@ -1733,7 +1756,7 @@ html.cue-global-tabs [data-tab-group-strip-id] > :has(> .cue-gt-bar) > :not(.cue
   width: var(--cue-h-icon); height: var(--cue-h-icon); margin: 0; padding: 0;
   border: 0; border-radius: var(--cue-radius-md); background: transparent;
   color: var(--cue-fg-muted); -webkit-app-region: no-drag; cursor: pointer; outline: none;
-  transition: background-color var(--cue-ease), color var(--cue-ease);
+  transition: background-color var(--cue-ease), color var(--cue-ease), scale var(--cue-ease);
 }
 .cue-gt-add[hidden] { display: none; }
 .cue-gt-add { align-self: center; }   /* タブは下端まで、＋は帯の中央 */
@@ -1802,13 +1825,26 @@ html.cue-global-tabs [data-tab-group-strip-id] > :has(> .cue-gt-bar) > :not(.cue
   [data-native-chat-message-author="user"], [data-native-chat-rewind-item],
   .cue-row-btn, .cue-date-sep,
   .cue-vs-box, .cue-vs-clear, .cue-vs-scope-btn, .cue-vs-row,
-  .cue-nc-row, .cue-wt-newchat, .cue-home-pill, .cue-home-send, .cue-home-tab-close
+  .cue-nc-row, .cue-wt-newchat, .cue-home-pill, .cue-home-send, .cue-home-tab-close,
+  .cue-gt-tab, .cue-gt-close, .cue-gt-add,
+  .cue-toast-actions button, .cue-editbar button, .cue-confirm-actions button
 ) {
   /* 親がホバー中でも子の行は独立して戻る。 */
   &:hover { --cue-ease: var(--cue-dur-quick) var(--cue-ease-std); }
   &:not(:hover) { --cue-ease: var(--cue-dur-base) var(--cue-ease-std); }
 }
-:where(.cue-row-btn, .cue-date-sep, .cue-vs-clear, .cue-vs-scope-btn, .cue-vs-row, .cue-wt-newchat, .cue-home-pill, .cue-home-send, .cue-home-tab-close):is(:active, :focus-visible) { --cue-ease: 0s linear; }   /* 押下とキーボードの輪は即座に */
+:where(.cue-row-btn, .cue-date-sep, .cue-vs-clear, .cue-vs-scope-btn, .cue-vs-row, .cue-wt-newchat, .cue-home-pill, .cue-home-send, .cue-home-tab-close,
+  .compact-agent-row[data-workspace-agent-row], [data-repo-header-id], button[data-app-rail-item], .cue-gt-tab, .cue-gt-close, .cue-gt-add,
+  .cue-toast-actions button, .cue-editbar button, .cue-confirm-actions button):is(:active, :focus-visible) { --cue-ease: 0s linear; }   /* 押下とキーボードの輪は即座に */
+/* 押した瞬間: 面を一段濃くし、アイコンだけのボタンは少し縮む。中のボタンを押しているときは、外の行は反応しない */
+.compact-agent-row[data-workspace-agent-row]:not([data-focused-agent-pane="true"]):active:not(:has(button:active)),
+[data-repo-header-id]:active:not(:has(button:active)) { background: var(--cue-fill-press) !important; }
+.cue-date-sep:active, .cue-row-btn:active, .cue-wt-newchat:active, .cue-vs-clear:active, .cue-fold-toggle:active,
+.cue-gt-close:active, .cue-home-tab-close:active { background: color-mix(in srgb, var(--foreground) 12%, transparent); }
+.cue-date-sep:active, .cue-gt-add:active, button[data-app-rail-item]:not([aria-current="page"], [aria-pressed="true"]):active { background: var(--cue-fill-press) !important; }
+:is([data-tab-group-strip-id] [data-tab-id], .cue-gt-tab):not([data-active="true"]):active:not(:has(button:active))::before { background: var(--cue-fill-press); }
+:is(.cue-row-btn, .cue-wt-newchat, .cue-vs-clear, .cue-gt-close, .cue-gt-add, .cue-home-tab-close, .cue-home-send:not(:disabled)):active { scale: .92; }
+button[data-native-chat-jump-latest]:active { background: color-mix(in srgb, var(--foreground) 8%, var(--cue-paper)) !important; }
 .cue-vs-results:not(:hover) .cue-vs-row { transition: none; }   /* 矢印キーで選択を動かすときは追従を遅らせない */
 
 /* A2 右クリックメニュー: 上 4px・.98 から、左上を起点に 120ms */
@@ -1816,7 +1852,11 @@ html.cue-global-tabs [data-tab-group-strip-id] > :has(> .cue-gt-bar) > :not(.cue
   transform-origin: top left;
   transition: opacity var(--cue-dur-swap) var(--cue-ease-out), transform var(--cue-dur-swap) var(--cue-ease-out);
 }
-@starting-style { .cue-ctx { opacity: 0; transform: translateY(calc(-1 * var(--cue-rise))) scale(var(--cue-scale)); } }
+.cue-ctx[data-side="top"] { transform-origin: bottom left; }   /* 上に開くときは、下にあるボタンから出す */
+@starting-style {
+  .cue-ctx { opacity: 0; transform: translateY(calc(-1 * var(--cue-rise))) scale(var(--cue-scale)); }
+  .cue-ctx[data-side="top"] { transform: translateY(var(--cue-rise)) scale(var(--cue-scale)); }
+}
 
 /* A3 削除・リネームの確認: 幕は 150ms で暗くなり、箱は下 4px・.98 から 180ms */
 .cue-confirm { transition: background-color var(--cue-dur-base) var(--cue-ease-out); }
@@ -1862,10 +1902,24 @@ html.cue-global-tabs [data-tab-group-strip-id] > :has(> .cue-gt-bar) > :not(.cue
   .cue-home-tab { opacity: 0; }
 }
 
+/* A11 並びの移動（common.js の trackMoves / slideFrom）: 動く間だけ、純正の開閉領域の切り取りを外す */
+.cue-moving .compact-agent-expansion-grid > div { overflow: visible !important; }
+.cue-ghost {
+  position: fixed !important; z-index: 1; box-sizing: border-box !important; margin: 0 !important;
+  min-width: 0 !important; max-width: none !important; min-height: 0 !important;
+  pointer-events: none !important; transition: none !important;
+}
+/* A12 新しいチャットから会話へ降りる面。会話の入力欄と同じ形 */
+.cue-home-carry {
+  position: fixed; z-index: 31; box-sizing: border-box; pointer-events: none;
+  border-radius: var(--cue-radius-xl); background: var(--cue-paper); box-shadow: var(--cue-shadow-lift-soft);
+}
+
 /* 空のモデル・権限欄に架空の幅を割り当てず、表示の有無は純正ツールバーに任せる。 */
 @media (prefers-reduced-motion: reduce) {
   html:root {
     --cue-dur-quick: 0ms; --cue-dur-swap: 0s; --cue-dur-base: 0s; --cue-dur-panel: 0s;
+    --cue-dur-move: 0ms; --cue-dur-morph: 0ms;
   }
   .cue-toast { animation: none; }
 }

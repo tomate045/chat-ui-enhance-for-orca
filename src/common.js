@@ -23,6 +23,119 @@ export default function createCommon({
   }
   const notify = (options) => features.toast?.(options)
 
+  // 動きの共通部品。配置は一度で確定し、前の見た目との差だけを translate で埋める（高さ・幅は動かさない）。
+  // translate は transform と別の指定なので、仮想リストやドラッグの transform と干渉しない。
+  const MOVE_EASE = 'cubic-bezier(.2, .8, .2, 1)'
+  const motionMs = (name) => {
+    if (typeof window.Element?.prototype?.animate !== 'function') return 0   // 動きを減らす設定では変数が 0 になる
+    const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+    const value = parseFloat(raw) || 0
+    return raw.endsWith('ms') ? value : value * 1000
+  }
+  const moves = new WeakMap() // 要素 -> 進行中のアニメーション
+  const motionOffset = (el) => {
+    if (!moves.has(el)) return { x: 0, y: 0 }
+    const [x, y] = getComputedStyle(el).translate.split(' ')
+    return { x: parseFloat(x) || 0, y: parseFloat(y) || 0 }
+  }
+  const stopMove = (el) => { moves.get(el)?.cancel(); moves.delete(el) }
+  const startMove = (el, keyframes, options) => {
+    stopMove(el)
+    const animation = el.animate(keyframes, { easing: MOVE_EASE, ...options })
+    moves.set(el, animation)
+    const done = () => { if (moves.get(el) === animation) moves.delete(el) }
+    animation.finished.then(done, done)
+  }
+  const slideFrom = (el, x, y, duration = motionMs('--cue-dur-move')) => {
+    if (!duration || (Math.abs(x) < .5 && Math.abs(y) < .5)) { stopMove(el); return }
+    startMove(el, [{ translate: x + 'px ' + y + 'px' }, { translate: '0px 0px' }], { duration })
+  }
+  // 消えた要素の写しを元の場所に置き、短く薄くする。操作もフォーカスも受けない。
+  const leaveGhost = (el, rect) => {
+    const ghost = el.cloneNode(true)
+    for (const node of [ghost, ...ghost.querySelectorAll('[id], [data-tab-id]')]) {
+      node.removeAttribute('id')
+      node.removeAttribute('data-tab-id')
+    }
+    ghost.setAttribute('aria-hidden', 'true')
+    ghost.classList.add('cue-ghost')
+    for (const [key, value] of Object.entries({ left: rect.left, top: rect.top, width: rect.width, height: rect.height })) {
+      ghost.style.setProperty(key, value + 'px', 'important')
+    }
+    document.body.append(ghost)
+    dismiss(ghost)
+  }
+  // いまの並びを覚え、戻り値の関数を呼んだ時点の並びとの差を動かす。
+  // origin を渡すとその要素からの相対位置で比べる（一覧ごと動いた分を二重に動かさない）。
+  const trackMoves = (list, { origin = null, clip = null, changes = true, enterY = 0 } = {}) => {
+    const duration = motionMs('--cue-dur-move')
+    if (!duration) return () => {}
+    const base = () => {
+      const box = origin?.getBoundingClientRect()
+      return { x: box?.left ?? 0, y: box?.top ?? 0 }
+    }
+    const measure = () => {
+      const from = base()
+      const found = new Map()
+      for (const el of list()) {
+        const rect = el.getBoundingClientRect()
+        if (!rect.width && !rect.height) continue
+        const offset = motionOffset(el)
+        found.set(el, { x: rect.left - offset.x - from.x, y: rect.top - offset.y - from.y, rect })
+      }
+      return found
+    }
+    const before = measure()
+    return () => {
+      const after = measure()
+      const view = clip?.getBoundingClientRect() ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
+      const shift = base()
+      const visible = (x, y, { width, height }) => x + width > view.left && x < view.right && y + height > view.top && y < view.bottom
+      const jobs = []
+      for (const [el, now] of after) {
+        const past = before.get(el)
+        const x = now.x + shift.x, y = now.y + shift.y
+        if (past) {
+          const offset = motionOffset(el)
+          const dx = past.x - now.x, dy = past.y - now.y
+          if (Math.abs(dx) < .5 && Math.abs(dy) < .5) continue
+          if (visible(x, y, now.rect) || visible(x + dx, y + dy, now.rect)) jobs.push(() => slideFrom(el, dx + offset.x, dy + offset.y, duration))
+          else jobs.push(() => stopMove(el))
+        } else if (changes && visible(x, y, now.rect)) {
+          jobs.push(() => startMove(el, [{ offset: 0, opacity: 0, translate: '0px ' + enterY + 'px' }],
+            { duration: motionMs('--cue-dur-panel'), delay: 40, fill: 'backwards' }))
+        }
+      }
+      if (changes) {
+        const gone = [...before].filter(([el, { rect }]) => !after.has(el) && rect.top >= view.top - 1 && rect.bottom <= view.bottom + 1 &&
+          rect.left >= view.left - 1 && rect.right <= view.right + 1).slice(0, 20)
+        for (const [el, { rect }] of gone) jobs.push(() => leaveGhost(el, rect))
+      }
+      for (const job of jobs) job()
+    }
+  }
+
+  // 純正のタブを閉じる入口（Ctrl+W と同じ）。実行中・ピン留めの確認と後始末を純正に任せる。
+  let tabCommands = null, tabCommandsLoading = null
+  const loadTabCommands = () => {
+    const loader = window.UIRuntime?.orca?.loadTabCommands
+    if (tabCommands || tabCommandsLoading || typeof loader !== 'function') return
+    tabCommandsLoading = Promise.resolve().then(() => loader()).then((res) => {
+      if (typeof res?.dispatch === 'function') tabCommands = res
+    }).catch(() => {}).finally(() => { tabCommandsLoading = null })
+  }
+  const closeTab = (worktreeId, tabId, { bulk = false } = {}) => {
+    try {
+      const command = { type: 'close', target: { kind: 'tab', worktreeId, tabId } }
+      if (bulk) command.bulk = true
+      if (tabCommands?.dispatch(command)) return true
+    } catch (e) { console.warn('[Chat UI Enhance] native tab close failed:', e) }
+    // 確認ダイアログを迂回しない。読み込み中のクリックも後から自動実行しない。
+    loadTabCommands()
+    notify({ title: t('タブを閉じられませんでした。再度お試しください', 'Could not close tab. Please try again.'), compact: true, autoCloseMs: 2500 })
+    return false
+  }
+
   const affectsSelector = (records, selector, includeTarget = true) => records.some((record) => {
     const { target, addedNodes, removedNodes } = record
     const element = target.nodeType === 1 ? target : target.parentElement
@@ -257,6 +370,12 @@ export default function createCommon({
     exitAnimation,
     dismiss,
     notify,
+    motionMs,
+    motionOffset,
+    slideFrom,
+    trackMoves,
+    loadTabCommands,
+    closeTab,
     affectsSelector,
     isLiveOutput,
     watchMountedTargets,

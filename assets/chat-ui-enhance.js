@@ -38,7 +38,7 @@
     try { instance.stopUpdateCheck?.() } catch (error) { recordError('stopUpdateCheck', error); console.error('[CUE] stopUpdateCheck', error) }
     if (window.__cue === instance) delete window.__cue
   }
-  const VERSION = '2026-12-20.11'
+  const VERSION = '2026-12-22.1'
 
   // 画面の body ができてから動かす（このファイルは <head> の中で読み込まれるため、最初は body がない）
   const whenReady = (fn) => (document.body ? fn() : document.addEventListener('DOMContentLoaded', fn, { once: true, signal: resources.signal }))
@@ -251,6 +251,119 @@ function createCommon({
     after?.()
   }
   const notify = (options) => features.toast?.(options)
+
+  // 動きの共通部品。配置は一度で確定し、前の見た目との差だけを translate で埋める（高さ・幅は動かさない）。
+  // translate は transform と別の指定なので、仮想リストやドラッグの transform と干渉しない。
+  const MOVE_EASE = 'cubic-bezier(.2, .8, .2, 1)'
+  const motionMs = (name) => {
+    if (typeof window.Element?.prototype?.animate !== 'function') return 0   // 動きを減らす設定では変数が 0 になる
+    const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+    const value = parseFloat(raw) || 0
+    return raw.endsWith('ms') ? value : value * 1000
+  }
+  const moves = new WeakMap() // 要素 -> 進行中のアニメーション
+  const motionOffset = (el) => {
+    if (!moves.has(el)) return { x: 0, y: 0 }
+    const [x, y] = getComputedStyle(el).translate.split(' ')
+    return { x: parseFloat(x) || 0, y: parseFloat(y) || 0 }
+  }
+  const stopMove = (el) => { moves.get(el)?.cancel(); moves.delete(el) }
+  const startMove = (el, keyframes, options) => {
+    stopMove(el)
+    const animation = el.animate(keyframes, { easing: MOVE_EASE, ...options })
+    moves.set(el, animation)
+    const done = () => { if (moves.get(el) === animation) moves.delete(el) }
+    animation.finished.then(done, done)
+  }
+  const slideFrom = (el, x, y, duration = motionMs('--cue-dur-move')) => {
+    if (!duration || (Math.abs(x) < .5 && Math.abs(y) < .5)) { stopMove(el); return }
+    startMove(el, [{ translate: x + 'px ' + y + 'px' }, { translate: '0px 0px' }], { duration })
+  }
+  // 消えた要素の写しを元の場所に置き、短く薄くする。操作もフォーカスも受けない。
+  const leaveGhost = (el, rect) => {
+    const ghost = el.cloneNode(true)
+    for (const node of [ghost, ...ghost.querySelectorAll('[id], [data-tab-id]')]) {
+      node.removeAttribute('id')
+      node.removeAttribute('data-tab-id')
+    }
+    ghost.setAttribute('aria-hidden', 'true')
+    ghost.classList.add('cue-ghost')
+    for (const [key, value] of Object.entries({ left: rect.left, top: rect.top, width: rect.width, height: rect.height })) {
+      ghost.style.setProperty(key, value + 'px', 'important')
+    }
+    document.body.append(ghost)
+    dismiss(ghost)
+  }
+  // いまの並びを覚え、戻り値の関数を呼んだ時点の並びとの差を動かす。
+  // origin を渡すとその要素からの相対位置で比べる（一覧ごと動いた分を二重に動かさない）。
+  const trackMoves = (list, { origin = null, clip = null, changes = true, enterY = 0 } = {}) => {
+    const duration = motionMs('--cue-dur-move')
+    if (!duration) return () => {}
+    const base = () => {
+      const box = origin?.getBoundingClientRect()
+      return { x: box?.left ?? 0, y: box?.top ?? 0 }
+    }
+    const measure = () => {
+      const from = base()
+      const found = new Map()
+      for (const el of list()) {
+        const rect = el.getBoundingClientRect()
+        if (!rect.width && !rect.height) continue
+        const offset = motionOffset(el)
+        found.set(el, { x: rect.left - offset.x - from.x, y: rect.top - offset.y - from.y, rect })
+      }
+      return found
+    }
+    const before = measure()
+    return () => {
+      const after = measure()
+      const view = clip?.getBoundingClientRect() ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
+      const shift = base()
+      const visible = (x, y, { width, height }) => x + width > view.left && x < view.right && y + height > view.top && y < view.bottom
+      const jobs = []
+      for (const [el, now] of after) {
+        const past = before.get(el)
+        const x = now.x + shift.x, y = now.y + shift.y
+        if (past) {
+          const offset = motionOffset(el)
+          const dx = past.x - now.x, dy = past.y - now.y
+          if (Math.abs(dx) < .5 && Math.abs(dy) < .5) continue
+          if (visible(x, y, now.rect) || visible(x + dx, y + dy, now.rect)) jobs.push(() => slideFrom(el, dx + offset.x, dy + offset.y, duration))
+          else jobs.push(() => stopMove(el))
+        } else if (changes && visible(x, y, now.rect)) {
+          jobs.push(() => startMove(el, [{ offset: 0, opacity: 0, translate: '0px ' + enterY + 'px' }],
+            { duration: motionMs('--cue-dur-panel'), delay: 40, fill: 'backwards' }))
+        }
+      }
+      if (changes) {
+        const gone = [...before].filter(([el, { rect }]) => !after.has(el) && rect.top >= view.top - 1 && rect.bottom <= view.bottom + 1 &&
+          rect.left >= view.left - 1 && rect.right <= view.right + 1).slice(0, 20)
+        for (const [el, { rect }] of gone) jobs.push(() => leaveGhost(el, rect))
+      }
+      for (const job of jobs) job()
+    }
+  }
+
+  // 純正のタブを閉じる入口（Ctrl+W と同じ）。実行中・ピン留めの確認と後始末を純正に任せる。
+  let tabCommands = null, tabCommandsLoading = null
+  const loadTabCommands = () => {
+    const loader = window.UIRuntime?.orca?.loadTabCommands
+    if (tabCommands || tabCommandsLoading || typeof loader !== 'function') return
+    tabCommandsLoading = Promise.resolve().then(() => loader()).then((res) => {
+      if (typeof res?.dispatch === 'function') tabCommands = res
+    }).catch(() => {}).finally(() => { tabCommandsLoading = null })
+  }
+  const closeTab = (worktreeId, tabId, { bulk = false } = {}) => {
+    try {
+      const command = { type: 'close', target: { kind: 'tab', worktreeId, tabId } }
+      if (bulk) command.bulk = true
+      if (tabCommands?.dispatch(command)) return true
+    } catch (e) { console.warn('[Chat UI Enhance] native tab close failed:', e) }
+    // 確認ダイアログを迂回しない。読み込み中のクリックも後から自動実行しない。
+    loadTabCommands()
+    notify({ title: t('タブを閉じられませんでした。再度お試しください', 'Could not close tab. Please try again.'), compact: true, autoCloseMs: 2500 })
+    return false
+  }
 
   const affectsSelector = (records, selector, includeTarget = true) => records.some((record) => {
     const { target, addedNodes, removedNodes } = record
@@ -486,6 +599,12 @@ function createCommon({
     exitAnimation,
     dismiss,
     notify,
+    motionMs,
+    motionOffset,
+    slideFrom,
+    trackMoves,
+    loadTabCommands,
+    closeTab,
     affectsSelector,
     isLiveOutput,
     watchMountedTargets,
@@ -781,6 +900,13 @@ function mountHistory({
   recordError,
   syncFlatRepoClasses,
   sessionActivityAt,
+  sleep,
+  motionMs,
+  motionOffset,
+  slideFrom,
+  trackMoves,
+  loadTabCommands,
+  closeTab,
 }) {
   // 4. 左の一覧に、閉じた会話も並べる（ChatGPT・Claude のように、開いているタブかどうかに関係なく全部出す）
   //    会話は「ワークツリー + セッション ID」で扱う。題名は表示にだけ使う。
@@ -1117,7 +1243,9 @@ function mountHistory({
     // ---- 閉じた会話の行（Orca の行と同じ形を自前で組む。Orca の行は複製しない）----
     // 行を包む div の class は、同じ一覧にある Orca の行に合わせる（字下げを揃えるため）。0 件のとき用に覚えておく
     const WRAP_KEY = 'cue:agent-row-wrap'
-    let wrapClass = store.get(WRAP_KEY, 'min-w-0 ms-2')
+    // CUE が付けた印（非表示など）は写さない。写すと、閉じた会話の行が全部隠れる
+    const hostClasses = (value) => String(value).split(/\s+/).filter((name) => name && !name.startsWith('cue-')).join(' ')
+    let wrapClass = hostClasses(store.get(WRAP_KEY, 'min-w-0 ms-2'))
     const makeRow = (s) => {
       const item = document.createElement('div')
       item.className = (wrapClass ? wrapClass + ' ' : '') + 'cue-closed-row'
@@ -1140,12 +1268,72 @@ function mountHistory({
       setOrder(item, String(order))
     }
 
+    // ---- 押した操作で並びが変わるときの動き（背景の更新では動かさない）----
+    // 会話の行と日付見出しは、同じワークツリーの中で元の位置から移す。Orca が行を消すのは少し後なので、しばらくは次の描画も続きとして動かす。
+    // 下のプロジェクトは仮想リストが高さを測り直してから動くので、transform が書き換わった瞬間に差を埋める。
+    const MOTION_WINDOW_MS = 400
+    const listScroller = () => document.querySelector('[data-sidebar-projects-list] .worktree-sidebar-scrollbar')
+    let settling = null, stopFollowing = null, motionTimer = null
+    const trackList = (wt) => trackMoves(() => [...wt.querySelectorAll('.cue-date-sep, ' + ROW_SEL)]
+      .filter((el) => !el.parentElement.closest(ROW_SEL)), { origin: wt, clip: listScroller(), enterY: -4 })
+    const rowStart = (style) => parseFloat(/translateY\((-?[\d.]+)px\)/.exec(style || '')?.[1])
+    const followProjects = () => {
+      stopFollowing?.()
+      const scroller = listScroller()
+      const duration = motionMs('--cue-dur-move')
+      if (!scroller || !duration) return
+      const VIRTUAL = '[data-worktree-virtual-row]:not([data-worktree-sticky-header-active])'
+      const observer = resources.observer((records) => {
+        const from = new Map(), added = []
+        for (const { type, target, oldValue, addedNodes } of records) {
+          if (type === 'attributes') {
+            if (target.matches(VIRTUAL) && !from.has(target)) from.set(target, rowStart(oldValue))
+          } else for (const node of addedNodes) if (node.nodeType === 1 && node.matches(VIRTUAL)) added.push(node)
+        }
+        let shift = 0
+        for (const [el, start] of from) {
+          const delta = start - rowStart(el.getAttribute('style'))
+          if (!delta) continue   // 数値で読めない行（固定中の見出し）もここで除く
+          shift = delta
+          slideFrom(el, 0, delta + motionOffset(el).y, duration)
+        }
+        // 詰まった分だけ下から新しく描かれる行も、隣と同じだけ動かす
+        if (shift > 0) for (const el of added) if (!from.has(el)) slideFrom(el, 0, shift, duration)
+      })
+      observer.observe(scroller, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'], attributeOldValue: true })
+      stopFollowing = () => { observer.disconnect(); stopFollowing = null }
+    }
+    const endMotion = () => {
+      resources.clear(motionTimer)
+      motionTimer = settling = null
+      stopFollowing?.()
+      document.querySelectorAll('.cue-moving').forEach((el) => el.classList.remove('cue-moving'))
+    }
+    const beginMotion = (wid, wtList = true) => {
+      endMotion()
+      if (!motionMs('--cue-dur-move')) return
+      if (wtList) {
+        const targets = [...document.querySelectorAll(WT_SEL)].filter((wt) => wt.dataset.worktreeId === wid)
+        for (const wt of targets) wt.classList.add('cue-moving')
+        settling = targets.map((wt) => ({ wt, play: trackList(wt) }))
+      }
+      followProjects()
+      motionTimer = resources.timeout(endMotion, MOTION_WINDOW_MS)
+    }
+    const playMotion = () => {
+      for (const entry of settling ?? []) {
+        entry.play()
+        entry.play = trackList(entry.wt)
+      }
+    }
+
     // ---- ピン留め・アーカイブ・日付区切り・折りたたみ・異常終了ドットの既読管理 ----
     const PIN_KEY = 'cue:pinned-sessions'
     const pinnedSet = new Set(store.get(PIN_KEY, []))
     const pinKey = (wid, sid) => `${wid}::${sid}`
     const isPinned = (wid, sid) => pinnedSet.has(pinKey(wid, sid))
     const togglePin = (wid, sid) => {
+      beginMotion(wid)
       const k = pinKey(wid, sid)
       if (pinnedSet.has(k)) pinnedSet.delete(k); else pinnedSet.add(k)
       store.set(PIN_KEY, [...pinnedSet])
@@ -1159,12 +1347,14 @@ function mountHistory({
     const expandedArchiveWts = new Set()
     const isArchiveExpanded = (wid) => expandedArchiveWts.has(wid)
     const toggleArchiveExpand = (wid) => {
+      beginMotion(wid)
       if (expandedArchiveWts.has(wid)) expandedArchiveWts.delete(wid); else expandedArchiveWts.add(wid)
       render()
     }
     const unarchiveSession = (wid, sid, opts = {}) => {
       const k = archiveKey(wid, sid)
       if (!archivedSet.delete(k) && !opts.restorePin) return
+      beginMotion(wid)
       store.set(ARCHIVE_KEY, [...archivedSet])
       if (opts.restorePin) {
         pinnedSet.add(pinKey(wid, sid))
@@ -1172,15 +1362,38 @@ function mountHistory({
       }
       render()
     }
+    // 開いている会話は、純正の確認を経てタブが本当に閉じてからアーカイブする。確認を取り消したら何もしない。
+    const dialogs = () => [...document.querySelectorAll('[role="dialog"]:not([data-cue-home]), [role="alertdialog"]')]
+    const waitForClosed = async (tabId, known) => {
+      let quietSince = Date.now()
+      while (historyActive()) {
+        if (!agentTabs().has(tabId)) return true
+        if (dialogs().some((el) => !known.has(el))) quietSince = Date.now()
+        else if (Date.now() - quietSince > 1500) return false
+        await sleep(50)
+      }
+      return false
+    }
     const archiveSession = (wid, sid, openTabId) => {
       if (!wid || !sid) return
+      if (openTabId && agentTabs().has(openTabId)) {
+        const known = new Set(dialogs())
+        if (!closeSessionTab(openTabId, wid)) return
+        if (agentTabs().has(openTabId)) {
+          void waitForClosed(openTabId, known).then((closed) => { if (closed) archiveClosed(wid, sid) })
+          return
+        }
+      }
+      archiveClosed(wid, sid)
+    }
+    const archiveClosed = (wid, sid) => {
+      beginMotion(wid)
       const k = archiveKey(wid, sid)
       archivedSet.add(k)
       store.set(ARCHIVE_KEY, [...archivedSet])
       const pk = pinKey(wid, sid)
       const wasPinned = pinnedSet.delete(pk)
       if (wasPinned) store.set(PIN_KEY, [...pinnedSet])
-      if (openTabId) closeSessionTab(openTabId)
       render()
       notify({
         title: t('アーカイブしました', 'Archived'),
@@ -1198,6 +1411,7 @@ function mountHistory({
     const bucketFoldKey = (wid, bucket) => `${wid}::${bucket}`
     const isBucketFolded = (wid, bucket) => foldedBuckets.has(bucketFoldKey(wid, bucket))
     const toggleBucketFold = (wid, bucket) => {
+      beginMotion(wid)
       const k = bucketFoldKey(wid, bucket)
       if (foldedBuckets.has(k)) foldedBuckets.delete(k); else foldedBuckets.add(k)
       store.set(FOLD_BUCKET_KEY, [...foldedBuckets])
@@ -1328,6 +1542,7 @@ function mountHistory({
     const cleanupDom = () => {
       cancelModal?.()
       closeMenu()
+      endMotion()
       document.querySelectorAll('.cue-fold-toggle, .cue-closed-row, .cue-date-sep, .cue-hist-own, .cue-history-menu, .cue-confirm, .cue-row-actions').forEach((el) => el.remove())
       const classes = ['cue-flat-folded',
         'cue-pinned', 'cue-status-seen', 'cue-status-shown', 'cue-bucket-hidden', 'cue-archived-hidden', 'cue-menu-open']
@@ -1489,17 +1704,12 @@ function mountHistory({
         // 開いている会話（Orca の行）を特定して、同じ順に並べ替える
         const rank = new Map(ordered.map((s, i) => [s.id, i]))
         if (items.length) {
-          const wc = items[0].item.matches(ROW_SEL) ? '' : items[0].item.className.trim()
+          const wc = items[0].item.matches(ROW_SEL) ? '' : hostClasses(items[0].item.className)
           if (wc !== wrapClass) {
             wrapClass = wc; store.set(WRAP_KEY, wc)
             for (const r of box.querySelectorAll(':scope > .cue-closed-row')) r.className = (wc ? wc + ' ' : '') + 'cue-closed-row' + (r.classList.contains('cue-archived-row') ? ' cue-archived-row' : '')
           }
         }
-        const canCloseTabs = (() => {
-          try {
-            return typeof orca.store?.getState?.()?.closeUnifiedTab === 'function'
-          } catch { return false }
-        })()
         const uniqueSessionIds = new Set()
         const idCounts = new Map()
         for (const s of sessions) idCounts.set(s.id, (idCounts.get(s.id) || 0) + 1)
@@ -1540,7 +1750,7 @@ function mountHistory({
               dotEl.style.display !== 'none')
             if (row.classList.contains('cue-status-shown') !== showDot) row.classList.toggle('cue-status-shown', showDot)
             const hasUnique = !!(t?.sid && t.wid === wid && uniqueSessionIds.has(t.sid))
-            syncRowActions(row, hasUnique ? (canCloseTabs ? 'open' : 'closed') : null)
+            syncRowActions(row, hasUnique ? 'open' : null)
           }
           want = ordered.map((s, i) => [s, useDateSeps ? i * 2 + 1 : i, false]).filter(([s]) => !s._openOnly && !openIds.has(s.id))
         } else {
@@ -1642,6 +1852,7 @@ function mountHistory({
       if (currentFocusedSid !== null || !document.querySelector(`${WT_SEL} ${ROW_SEL}[data-focused-agent-pane="true"]`)) {
         lastFocusedSid = currentFocusedSid
       }
+      playMotion()
       sidebarObserver?.flush?.()
     }
 
@@ -1787,7 +1998,10 @@ function mountHistory({
           if (archivedSet.delete(archiveKey(wid, s.id))) store.set(ARCHIVE_KEY, [...archivedSet])
           if (pinnedSet.delete(pinKey(wid, s.id))) store.set(PIN_KEY, [...pinnedSet])
         }
-        if (!historyStopped) render()
+        if (!historyStopped) {
+          if (wid) beginMotion(wid)
+          render()
+        }
       } catch (e) {
         const fixed = ['group', 'home', 'workers'].includes(e.message)
         if (!historyStopped) notify({ title: t('会話を削除できませんでした', 'Could not delete chat'), body: fixed ? t('この会話は Orca の仕組み上、削除できません。', 'This chat cannot be deleted in Orca.') : t('右サイドバーの「Agent」から削除してください。', 'Delete it from the Agent panel in the right sidebar.') })
@@ -1873,7 +2087,7 @@ function mountHistory({
         const openTabId = row.closest('.cue-closed-row') ? null : tabIdForSession(s.id, wid)
         if (rowActionBtn.classList.contains('cue-row-close')) {
           closeMenu()
-          if (openTabId) closeSessionTab(openTabId)
+          if (openTabId) closeSessionTab(openTabId, wid)
           return
         }
         if (rowActionBtn.classList.contains('cue-row-menu')) {
@@ -1912,6 +2126,8 @@ function mountHistory({
         }
         return
       }
+      // プロジェクトの見出しの開閉は純正に任せ、下のプロジェクトが詰まる動きだけを足す
+      if (e.target.closest('[data-sidebar-projects-list] [data-repo-header-id]') && !e.target.closest('button, a, input')) beginMotion(null, false)
       const head = e.target.closest('[data-worktree-card-hover-trigger]')
       const toggle = head?.querySelector('.cue-fold-toggle')
       const wt = head?.closest(WT_SEL)
@@ -1919,6 +2135,7 @@ function mountHistory({
       if (!toggle.contains(e.target) && e.target.closest('button, a, input, textarea, [contenteditable], [role="button"], [data-worktree-title-inline-rename="editing"]')) return
       e.preventDefault(); e.stopPropagation()
       const wid = wt.getAttribute('data-worktree-id')
+      if (!wt.querySelector(SUMMARY)) beginMotion(wid)   // 純正の開閉があるときは、純正の動きに任せる
       if (folded.has(wid)) folded.delete(wid); else folded.add(wid)
       saveFolded()
       render()
@@ -1971,12 +2188,10 @@ function mountHistory({
       for (const [tabId, info] of agentTabs()) if (info.sid === sid && info.wid === wid) return tabId
       return null
     }
-    const closeSessionTab = (tabId) => {
-      try {
-        const st = orca.store?.getState?.()
-        if (typeof st?.closeUnifiedTab === 'function') st.closeUnifiedTab(tabId)
-      } catch {}
-      if (!unsubStore) scheduleFetch(200)
+    const closeSessionTab = (tabId, wid) => {
+      const accepted = closeTab(wid, tabId)
+      if (accepted && !unsubStore) scheduleFetch(200)
+      return accepted
     }
     const showOwnMenu = (x, y, s, wid, openTabId, row, returnFocusEl = row) => {
       closeMenu()
@@ -2011,10 +2226,7 @@ function mountHistory({
         }))
       }
       if (openTabId) {
-        const st = orca.store?.getState?.()
-        if (typeof st?.closeUnifiedTab === 'function') {
-          closeAndArchive.push(menuItem('cue-ctx-close', CLOSE_ICON, t('タブを閉じる', 'Close tab'), () => closeSessionTab(openTabId)))
-        }
+        closeAndArchive.push(menuItem('cue-ctx-close', CLOSE_ICON, t('タブを閉じる', 'Close tab'), () => closeSessionTab(openTabId, wid)))
       }
       if (!archived && wid) {
         closeAndArchive.push(menuItem('cue-ctx-archive', ARCHIVE_ICON, t('アーカイブ', 'Archive'), () => archiveSession(wid, s.id, openTabId)))
@@ -2263,6 +2475,7 @@ function mountHistory({
     })
     const ready = Promise.all([loadOrca().catch(() => {}), features.prefs?.ready]).then(() => {
       historyReady = true
+      loadTabCommands()
       startUpdates()
     })
 
@@ -2983,6 +3196,7 @@ function mountNewChat({
   isProjectWorktreeBlocked,
   syncFlatRepoClasses,
   agentIcon,
+  motionMs,
 }) {
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
   whenReady(() => {
@@ -3252,8 +3466,42 @@ function mountNewChat({
       button.setAttribute('aria-expanded', 'false')
       if (restoreFocus && button.isConnected) button.focus({ preventScroll: true })
     }
-    const closeHome = (restoreFocus = false) => {
+    // 送信したあと、入力欄が会話の入力欄の場所へそのまま降りる。動くのは見た目だけの面で、本物の入力欄はすぐ使える。
+    // 会話の画面が 0.5 秒以内に出ないときは、面をその場で消すだけにする。
+    const composers = () => [...document.querySelectorAll('[data-native-chat-root] .native-chat-composer-card')]
+    const carryComposer = (view) => {
+      const duration = motionMs('--cue-dur-morph')
+      const from = duration && view.root.isConnected && view.root.querySelector('.cue-home-card').getBoundingClientRect()
+      if (!from?.width || !view.knownComposers) return
+      const surface = document.createElement('div')
+      surface.className = 'cue-home-carry'
+      surface.setAttribute('aria-hidden', 'true')
+      const place = ({ left, top, width, height }) => ({ left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px' })
+      Object.assign(surface.style, place(from))
+      document.body.append(surface)
+      const deadline = Date.now() + 500
+      const step = () => {
+        if (!surface.isConnected) return
+        const target = composers().find((el) => !view.knownComposers.has(el) && el.getBoundingClientRect().width &&
+          el.checkVisibility?.({ visibilityProperty: true }) !== false)
+        if (!target) {
+          if (Date.now() < deadline) resources.frame(step)
+          else dismiss(surface)
+          return
+        }
+        const easing = 'cubic-bezier(.2, .8, .2, 1)'
+        // 着くまで本物を隠し、重なってから面だけを消す（二重に見せない）
+        target.animate([{ opacity: 0 }, { opacity: 0, offset: .6 }, { opacity: 1, offset: .62 }, { opacity: 1 }], { duration })
+        surface.animate([{ opacity: 1 }, { opacity: 1, offset: .65 }, { opacity: 0 }], { duration, fill: 'forwards' })
+        const animation = surface.animate([place(from), place(target.getBoundingClientRect())], { duration, easing, fill: 'forwards' })
+        const remove = () => surface.remove()
+        animation.finished.then(remove, remove)
+      }
+      resources.frame(step)
+    }
+    const closeHome = (restoreFocus = false, launched = false) => {
       if (!home) return
+      if (launched) carryComposer(home)
       const { root, tab, trigger, anchor, controller, switching } = home
       home = null
       closeMenu()
@@ -3327,7 +3575,7 @@ function mountNewChat({
           if (target.repoId && active.activeRepoId !== target.repoId) active.setActiveRepo?.(target.repoId)
           active.setActiveWorktree(target.wid, target.host, { skipActivationSpawn: true })
         }
-        if (outcome.surface.kind === 'local-terminal' || surfaceReady(state(), before)) onSurfaceReady?.()
+        if (outcome.surface.kind === 'local-terminal' || surfaceReady(state(), before)) onSurfaceReady?.(outcome.surface.kind)
         else onSurfacePending?.(before)
         if (outcome.surface.kind === 'local-terminal') {
           state()?.setActiveTabType?.('terminal', target.wid)
@@ -3406,7 +3654,7 @@ function mountNewChat({
       tab.title = tabLabel
       tab.innerHTML = `<span class="cue-home-tab-icon" aria-hidden="true"></span><span class="cue-home-tab-label">${tabLabel}</span>
         <button type="button" class="cue-home-tab-close" aria-label="${t('新しいチャットを閉じる', 'Close new chat')}">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>`
       const close = tab.querySelector('.cue-home-tab-close')
       const listeners = { signal: view.controller.signal }
@@ -3561,20 +3809,21 @@ function mountNewChat({
       view.submittingDraft = draft
       closeMenu()
       view.busy = true
+      view.knownComposers = new Set(composers())
       syncHome(view)
       const success = await launch(view.target, view.agent, {
         prompt: draft.trim(), model: view.model?.id, effort: view.effort,
-        onSurfaceReady: () => {
+        onSurfaceReady: (kind) => {
           if (home === view) {
             clearSubmittedDraft(view)
-            closeHome()
+            closeHome(false, kind !== 'local-terminal')
           }
         },
         onSurfacePending: (before) => { if (home === view) view.pendingLaunch = before },
       })
       if (success) {
         clearSubmittedDraft(view)
-        if (home === view) closeHome()
+        if (home === view) closeHome(false, true)
         return
       }
       if (home === view) {
@@ -3713,10 +3962,14 @@ function mountNewChat({
       element.style.left = Math.max(4, Math.min(rect.left, innerWidth - element.offsetWidth - 4)) + 'px'
       const below = rect.bottom + 4
       const above = rect.top - element.offsetHeight - 4
-      const top = (below + element.offsetHeight <= innerHeight - 4 || above < 4)
-        ? Math.max(4, Math.min(below, innerHeight - element.offsetHeight - 4))
-        : above
-      element.style.top = top + 'px'
+      const upward = below + element.offsetHeight > innerHeight - 4 && above >= 4
+      element.style.top = (upward ? above : Math.max(4, Math.min(below, innerHeight - element.offsetHeight - 4))) + 'px'
+      if (upward) {
+        // 上に開くときは出方もボタン側から。測った時点で下向きの出方が始まっているので、置き直して始め直す。
+        element.dataset.side = 'top'
+        element.remove()
+        document.body.append(element)
+      }
       ;(items[entries.findIndex((entry) => !entry.action && entry.value === selected)] || items[0]).focus({ preventScroll: true })
     }
     const homePane = () =>
@@ -3741,6 +3994,12 @@ function mountNewChat({
           </div>
         </div>
       </div></div>`
+      // 会話の入力欄と同じ文字の大きさにする（Orca の文字サイズの設定は会話の画面だけが持つ）
+      const appearance = document.querySelector('.native-chat-appearance')
+      if (appearance) for (const name of ['--chat-font-size', '--chat-line-height']) {
+        const value = getComputedStyle(appearance).getPropertyValue(name).trim()
+        if (value) root.style.setProperty(name, value)
+      }
       const input = root.querySelector('.cue-home-input')
       const send = root.querySelector('.cue-home-send')
       const pills = Object.fromEntries([...root.querySelectorAll('[data-cue-home-picker]')].map((button) =>
@@ -3790,7 +4049,7 @@ function mountNewChat({
             syncAddedProject()
             if (home?.busy && home.pendingLaunch && surfaceReady(current, home.pendingLaunch)) {
               clearSubmittedDraft(home)
-              closeHome()
+              closeHome(false, true)
             }
             if (home && !home.opening && !home.busy && !home.awaitingProject &&
                 navigation(current).some((value, index) => value !== home.navigation[index])) closeHome()
@@ -4074,7 +4333,7 @@ function mountNewChat({
       else items[(index + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length].focus()
     }
     const cleanupOrphans = () => {
-      document.querySelectorAll('.cue-nc-row, .cue-wt-newchat, .cue-home, .cue-home-tab, .cue-home-pop').forEach((el) => el.remove())
+      document.querySelectorAll('.cue-nc-row, .cue-wt-newchat, .cue-home, .cue-home-tab, .cue-home-pop, .cue-home-carry').forEach((el) => el.remove())
     }
     const teardown = () => {
       try {
@@ -4178,6 +4437,11 @@ function mountGlobalTabs({
   rewriteSvgIds: sharedRewriteSvgIds,
   exitAnimation,
   notify,
+  motionOffset,
+  slideFrom,
+  trackMoves,
+  loadTabCommands,
+  closeTab,
 }) {
   // 10. プロジェクトを跨いで「開いている会話」をタブバーへ一覧表示するモード
   whenReady(() => {
@@ -4185,7 +4449,7 @@ function mountGlobalTabs({
     const TAB_GROUP_STRIP_SEL = '[data-tab-group-strip-id]'
     const ORDER_KEY = 'cue:global-tab-order'
     const FALLBACK_ICONS = agentFallbackIcons
-    const CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
+    const CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
     const PLUS_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'
     const PIN_SVG = '<svg class="cue-gt-pin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>'
     // 純正タブの状態表示（client の AgentStatusIndicator）と同じ要素。回転は純正の agent-working-spinner に任せる。
@@ -4550,28 +4814,7 @@ function mountGlobalTabs({
       }
     }
 
-    // 純正のタブ操作（Ctrl+W と同じ入口）。実行中のチャットやピン留めの確認、閉じた後の後始末まで純正に任せる。
-    let tabCommands = null
-    let tabCommandsPromise = null
-    const ensureTabCommands = () => {
-      const loader = window.UIRuntime?.orca?.loadTabCommands
-      if (tabCommands || tabCommandsPromise || typeof loader !== 'function') return
-      tabCommandsPromise = Promise.resolve().then(() => loader()).then((res) => {
-        if (typeof res?.dispatch === 'function') tabCommands = res
-      }).catch(() => {}).finally(() => { tabCommandsPromise = null })
-    }
-    const closeGlobalTab = (tab, { bulk = false } = {}) => {
-      if (!tab || !readState()) return false
-      try {
-        const cmd = { type: 'close', target: { kind: 'tab', worktreeId: tab.worktreeId, tabId: tab.id } }
-        if (bulk) cmd.bulk = true
-        if (tabCommands?.dispatch(cmd)) return true
-      } catch (e) { console.warn('[Chat UI Enhance] native tab close failed:', e) }
-      // 確認ダイアログを迂回しない。読み込み中のクリックも後から自動実行しない。
-      ensureTabCommands()
-      notify?.({ title: t('タブを閉じられませんでした。再度お試しください', 'Could not close tab. Please try again.'), compact: true, autoCloseMs: 2500 })
-      return false
-    }
+    const closeGlobalTab = (tab, options) => Boolean(tab && readState()) && closeTab(tab.worktreeId, tab.id, options)
 
     // ---- 純正タブと同じ操作（右クリックメニュー・名前変更・色・ピン留め） ----
     // 表示中のプロジェクトのタブは、隠れている純正タブがそのまま残っているので純正のメニューを開く。
@@ -4783,15 +5026,21 @@ function mountGlobalTabs({
         d.active = true
         hideHoverCard()
         closeMenu()
+        slideFrom(d.el, 0, 0)
         d.el.classList.add('cue-gt-dragging')
       }
       const siblings = [...strip.querySelectorAll(':scope > .cue-gt-tab')].filter((el) => el !== d.el)
       const target = siblings.find((el) => {
+        // 動いている途中の見た目ではなく、収まる先の位置で判定する（隣と行き来して震えないように）。
         const box = el.getBoundingClientRect()
-        return e.clientX < box.left + box.width / 2
+        return e.clientX < box.left - motionOffset(el).x + box.width / 2
       })
       const ref = target || siblings.at(-1)?.nextSibling || null
-      if (d.el.nextSibling !== ref && d.el !== ref) strip.insertBefore(d.el, ref)
+      if (d.el.nextSibling !== ref && d.el !== ref) {
+        const play = trackMoves(() => siblings, { clip: strip, changes: false })
+        strip.insertBefore(d.el, ref)
+        play()
+      }
       // 並べ替えで元の位置がずれても、タブが指の位置に付いてくるように差し引く。
       const naturalLeft = d.el.getBoundingClientRect().left - d.shift
       d.shift = dx - (naturalLeft - d.startLeft)
@@ -4802,8 +5051,10 @@ function mountGlobalTabs({
       if (!d) return
       dragging = null
       if (!d.active) return
+      const held = d.el.getBoundingClientRect().left
       d.el.classList.remove('cue-gt-dragging')
       d.el.style.transform = ''
+      if (d.el.isConnected) slideFrom(d.el, held - d.el.getBoundingClientRect().left, 0)
       if (!commit) { scheduleRender(); return }
       suppressClick = true
       resources.timeout(() => { suppressClick = false }, 0)
@@ -4987,11 +5238,17 @@ function mountGlobalTabs({
         if (bar?.isConnected) bar.remove()
         return
       }
+      const mountedIn = bar?.isConnected ? bar.parentElement : null
       ensureBar(slot)
       const state = readState()
       const { titles: domTitles, domIcons, statuses: nativeStatuses } = collectDomTabMeta()
       const items = collectTabs(state)
       const keep = new Set(items.map((item) => item.id))
+      // タブの増減・並べ替えのときだけ動かす。帯ごと載せ替えたとき（プロジェクトの切り替えなど）は動かさない。
+      const shown = [...strip.querySelectorAll(':scope > .cue-gt-tab')].map((el) => el.dataset.tabId)
+      const moved = shown.length && mountedIn === bar.parentElement &&
+        (shown.length !== items.length || items.some((item, i) => item.id !== shown[i]))
+      const playMoves = moved ? trackMoves(() => [...strip.querySelectorAll(':scope > .cue-gt-tab'), addBtn], { clip: bar }) : null
       for (const id of titleCacheByTabId.keys()) if (!keep.has(id)) titleCacheByTabId.delete(id)
       for (const [id, rec] of tabEls) {
         if (!keep.has(id)) {
@@ -5065,6 +5322,7 @@ function mountGlobalTabs({
         lastActiveId = null
       }
       addBtn.hidden = !document.querySelector('.cue-nc-main')
+      playMoves?.()
       adoptNativeRename()
     }
 
@@ -5171,7 +5429,7 @@ function mountGlobalTabs({
       enabled = next
       if (!enabled) { teardown(); return }
       ensureNaming()
-      ensureTabCommands()
+      loadTabCommands()
       const IGNORED_SIDEBAR_MUTATION = '.cue-closed-row, .cue-date-sep, .cue-hist-own, .tabular-nums, .cue-row-actions'
       const isRelevantMutation = (r) => {
         if (bar?.contains(r.target)) return false
@@ -5197,7 +5455,7 @@ function mountGlobalTabs({
       )
       bindStore()
       void features.history?.ready?.then(() => {
-        if (enabled && !stopped) { bindStore(); ensureNaming(); ensureTabCommands(); render() }
+        if (enabled && !stopped) { bindStore(); ensureNaming(); loadTabCommands(); render() }
       })
       render()
     }
@@ -5226,6 +5484,7 @@ function mountUsage({
   affectsSelector,
   watchMountedTargets,
   uiLang,
+  motionMs,
 }) {
   // Runtime reads native usage windows.
   whenReady(() => {
@@ -5267,8 +5526,16 @@ function mountUsage({
           }
           const signature = JSON.stringify(items)
           if (row.signature !== signature) {
+            // 前の値から伸び縮みさせる。枠（5h・週など）の並びが変わったときは動かさない。
+            const labels = items.map((item) => item.k).join()
+            const before = row.labels === labels ? [...row.mine.querySelectorAll('.uir-usage-fill')].map((el) => el.getBoundingClientRect().width) : []
             row.mine.replaceChildren(...items.map(usageRow))
             row.signature = signature
+            row.labels = labels
+            const duration = before.length && motionMs('--cue-dur-morph')
+            if (duration) row.mine.querySelectorAll('.uir-usage-fill').forEach((el, i) => {
+              if (before[i] !== undefined) el.animate([{ offset: 0, width: before[i] + 'px' }], { duration, easing: 'cubic-bezier(.2, .8, .2, 1)' })
+            })
           }
           sources.forEach(el => el.classList.add('cue-usage-src'))
           active.add(host)

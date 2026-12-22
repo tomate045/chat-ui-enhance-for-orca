@@ -12,6 +12,11 @@ export default function mountGlobalTabs({
   rewriteSvgIds: sharedRewriteSvgIds,
   exitAnimation,
   notify,
+  motionOffset,
+  slideFrom,
+  trackMoves,
+  loadTabCommands,
+  closeTab,
 }) {
   // 10. プロジェクトを跨いで「開いている会話」をタブバーへ一覧表示するモード
   whenReady(() => {
@@ -19,7 +24,7 @@ export default function mountGlobalTabs({
     const TAB_GROUP_STRIP_SEL = '[data-tab-group-strip-id]'
     const ORDER_KEY = 'cue:global-tab-order'
     const FALLBACK_ICONS = agentFallbackIcons
-    const CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
+    const CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
     const PLUS_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'
     const PIN_SVG = '<svg class="cue-gt-pin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>'
     // 純正タブの状態表示（client の AgentStatusIndicator）と同じ要素。回転は純正の agent-working-spinner に任せる。
@@ -384,28 +389,7 @@ export default function mountGlobalTabs({
       }
     }
 
-    // 純正のタブ操作（Ctrl+W と同じ入口）。実行中のチャットやピン留めの確認、閉じた後の後始末まで純正に任せる。
-    let tabCommands = null
-    let tabCommandsPromise = null
-    const ensureTabCommands = () => {
-      const loader = window.UIRuntime?.orca?.loadTabCommands
-      if (tabCommands || tabCommandsPromise || typeof loader !== 'function') return
-      tabCommandsPromise = Promise.resolve().then(() => loader()).then((res) => {
-        if (typeof res?.dispatch === 'function') tabCommands = res
-      }).catch(() => {}).finally(() => { tabCommandsPromise = null })
-    }
-    const closeGlobalTab = (tab, { bulk = false } = {}) => {
-      if (!tab || !readState()) return false
-      try {
-        const cmd = { type: 'close', target: { kind: 'tab', worktreeId: tab.worktreeId, tabId: tab.id } }
-        if (bulk) cmd.bulk = true
-        if (tabCommands?.dispatch(cmd)) return true
-      } catch (e) { console.warn('[Chat UI Enhance] native tab close failed:', e) }
-      // 確認ダイアログを迂回しない。読み込み中のクリックも後から自動実行しない。
-      ensureTabCommands()
-      notify?.({ title: t('タブを閉じられませんでした。再度お試しください', 'Could not close tab. Please try again.'), compact: true, autoCloseMs: 2500 })
-      return false
-    }
+    const closeGlobalTab = (tab, options) => Boolean(tab && readState()) && closeTab(tab.worktreeId, tab.id, options)
 
     // ---- 純正タブと同じ操作（右クリックメニュー・名前変更・色・ピン留め） ----
     // 表示中のプロジェクトのタブは、隠れている純正タブがそのまま残っているので純正のメニューを開く。
@@ -617,15 +601,21 @@ export default function mountGlobalTabs({
         d.active = true
         hideHoverCard()
         closeMenu()
+        slideFrom(d.el, 0, 0)
         d.el.classList.add('cue-gt-dragging')
       }
       const siblings = [...strip.querySelectorAll(':scope > .cue-gt-tab')].filter((el) => el !== d.el)
       const target = siblings.find((el) => {
+        // 動いている途中の見た目ではなく、収まる先の位置で判定する（隣と行き来して震えないように）。
         const box = el.getBoundingClientRect()
-        return e.clientX < box.left + box.width / 2
+        return e.clientX < box.left - motionOffset(el).x + box.width / 2
       })
       const ref = target || siblings.at(-1)?.nextSibling || null
-      if (d.el.nextSibling !== ref && d.el !== ref) strip.insertBefore(d.el, ref)
+      if (d.el.nextSibling !== ref && d.el !== ref) {
+        const play = trackMoves(() => siblings, { clip: strip, changes: false })
+        strip.insertBefore(d.el, ref)
+        play()
+      }
       // 並べ替えで元の位置がずれても、タブが指の位置に付いてくるように差し引く。
       const naturalLeft = d.el.getBoundingClientRect().left - d.shift
       d.shift = dx - (naturalLeft - d.startLeft)
@@ -636,8 +626,10 @@ export default function mountGlobalTabs({
       if (!d) return
       dragging = null
       if (!d.active) return
+      const held = d.el.getBoundingClientRect().left
       d.el.classList.remove('cue-gt-dragging')
       d.el.style.transform = ''
+      if (d.el.isConnected) slideFrom(d.el, held - d.el.getBoundingClientRect().left, 0)
       if (!commit) { scheduleRender(); return }
       suppressClick = true
       resources.timeout(() => { suppressClick = false }, 0)
@@ -821,11 +813,17 @@ export default function mountGlobalTabs({
         if (bar?.isConnected) bar.remove()
         return
       }
+      const mountedIn = bar?.isConnected ? bar.parentElement : null
       ensureBar(slot)
       const state = readState()
       const { titles: domTitles, domIcons, statuses: nativeStatuses } = collectDomTabMeta()
       const items = collectTabs(state)
       const keep = new Set(items.map((item) => item.id))
+      // タブの増減・並べ替えのときだけ動かす。帯ごと載せ替えたとき（プロジェクトの切り替えなど）は動かさない。
+      const shown = [...strip.querySelectorAll(':scope > .cue-gt-tab')].map((el) => el.dataset.tabId)
+      const moved = shown.length && mountedIn === bar.parentElement &&
+        (shown.length !== items.length || items.some((item, i) => item.id !== shown[i]))
+      const playMoves = moved ? trackMoves(() => [...strip.querySelectorAll(':scope > .cue-gt-tab'), addBtn], { clip: bar }) : null
       for (const id of titleCacheByTabId.keys()) if (!keep.has(id)) titleCacheByTabId.delete(id)
       for (const [id, rec] of tabEls) {
         if (!keep.has(id)) {
@@ -899,6 +897,7 @@ export default function mountGlobalTabs({
         lastActiveId = null
       }
       addBtn.hidden = !document.querySelector('.cue-nc-main')
+      playMoves?.()
       adoptNativeRename()
     }
 
@@ -1005,7 +1004,7 @@ export default function mountGlobalTabs({
       enabled = next
       if (!enabled) { teardown(); return }
       ensureNaming()
-      ensureTabCommands()
+      loadTabCommands()
       const IGNORED_SIDEBAR_MUTATION = '.cue-closed-row, .cue-date-sep, .cue-hist-own, .tabular-nums, .cue-row-actions'
       const isRelevantMutation = (r) => {
         if (bar?.contains(r.target)) return false
@@ -1031,7 +1030,7 @@ export default function mountGlobalTabs({
       )
       bindStore()
       void features.history?.ready?.then(() => {
-        if (enabled && !stopped) { bindStore(); ensureNaming(); ensureTabCommands(); render() }
+        if (enabled && !stopped) { bindStore(); ensureNaming(); loadTabCommands(); render() }
       })
       render()
     }
