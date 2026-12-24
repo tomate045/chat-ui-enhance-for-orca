@@ -11,12 +11,16 @@ export default function mountNewChat({
   isLiveOutput,
   watchMountedTargets,
   fiberPropsOf,
-  uiLang,
   t,
   isProjectWorktreeBlocked,
   syncFlatRepoClasses,
   agentIcon,
   motionMs,
+  exitAnimation,
+  createTab,
+  paintTab,
+  tabMenuItem,
+  invokeWorker,
 }) {
   // 9. 左上とワークツリー行から、Orca の新規エージェントタブを開く。
   whenReady(() => {
@@ -29,9 +33,9 @@ export default function mountNewChat({
     const paneHostSelector = '[data-retained-pane-host], [data-workspace-shell-content]'
     const homeGroupSelector = '[data-workspace-shell-content]'
     const tabStripSelector = '[data-tab-group-strip-id] .terminal-tab-strip'
-    const globalTabStripSelector = '.cue-gt-strip'
     const titlebarTabsSelector = '.titlebar #titlebar-tabs'
-    const navigationSelector = '.compact-agent-row, .terminal-tab-strip [data-tab-id], .cue-gt-tab'
+    const navigationSelector = '.compact-agent-row, .terminal-tab-strip [data-tab-id], [data-thread-target]'
+    const navigationIgnore = '[data-tab-close-button], .cue-row-actions, .cue-row-btn'
     const byWorktreeKey = 'cue:last-agent-by-wt'
     const lastAgentKey = 'cue:last-agent'
     const draftKey = 'cue:new-chat-draft'
@@ -43,13 +47,27 @@ export default function mountNewChat({
     const folder = icon(14, '<path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2 2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2Z"/>')
     const plus = icon(14, '<path d="M12 5v14M5 12h14"/>')
     const folderPlus = icon(14, '<path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2 2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2ZM12 10v6m-3-3h6"/>')
-    const arrow = icon(16, '<path d="M12 19V5m-7 7 7-7 7 7"/>')
-    const effortLabelsJa = { off: 'オフ', minimal: '最小', low: '低', medium: '中', high: '高', xhigh: '最高', max: '最大', default: '既定' }
-    const effortLabelsEn = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Max', max: 'Max', default: 'Default' }
-    const effortLabels = () => (uiLang() === 'ja' ? effortLabelsJa : effortLabelsEn)
     const read = (key, fallback) => {
       try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback }
     }
+    // 入力欄は Orca の部品をそのまま使う。添付・権限・モデル・@・/・音声入力・下書きはすべて純正が持つ。
+    const composerScope = 'cue:new-chat'
+    let composerPromise = null
+    const loadComposer = () => composerPromise ??= Promise.resolve()
+      .then(() => window.UIRuntime.orca.loadChatComposer(invokeWorker))
+      .catch((cause) => { console.warn('[cue:new-chat] composer', cause); return { missing: ['composer'] } })
+      .then((composer) => {
+        if (!composer?.missing?.length) return composer
+        composerPromise = null
+        console.warn('[Chat UI Enhance] new-chat composer missing:', composer.missing.join(', '))
+        notify({
+          key: 'cue-missing-new-chat',
+          title: t('Chat UI Enhance: 一部の内部フックが未接続です', 'Chat UI Enhance: Some Orca hooks are missing'),
+          body: `composer: ${composer.missing.join(', ')}`,
+          autoCloseMs: 8000,
+        })
+        return null
+      })
     let launchSequence = 0, lastRemembered = 0, memoryDraft = ''
     const lastRememberedByWorktree = new Map()
     const readDraft = () => {
@@ -155,11 +173,12 @@ export default function mountNewChat({
     }
     const targetDisplayName = (target) => (target && isProjectWorktreeBlocked(target.repoId) && target.repo) ? target.repo : (target?.name || '')
     const worktreeKey = ({ wid, host }) => JSON.stringify([wid, host ?? 'local'])
+    const isVirtualWorktree = (id) => !id || id === 'global-floating-terminal' || id === 'orca:thread-home'
     const worktrees = () => {
       const current = state()
       const rows = worktreeRows(document, current)
       const stored = Object.values(current?.worktreesByRepo ?? {}).flat()
-        .filter((tree) => tree.id && tree.id !== 'global-floating-terminal')
+        .filter((tree) => !isVirtualWorktree(tree.id))
         .map((tree) => ({ wid: tree.id, host: treeHost(tree), tree }))
       const entries = new Map()
       for (const entry of [...rows, ...stored]) {
@@ -170,7 +189,7 @@ export default function mountNewChat({
     }
     const destination = (rows, current = state()) => {
       const currentId = current?.activeWorktreeId
-      if (currentId && currentId !== 'global-floating-terminal') {
+      if (!isVirtualWorktree(currentId)) {
         const host = current.activeWorkspaceExecutionHostId ?? undefined
         const row = rows.find((item) => item.wid === currentId && (!host || item.host === host)) ??
           rows.find((item) => item.wid === currentId && item.row.matches('[aria-current="page"]'))
@@ -185,7 +204,7 @@ export default function mountNewChat({
           (!lastWorktree.host || item.host === lastWorktree.host || !item.host)),
       }, current)
       const stored = Object.values(current?.worktreesByRepo ?? {}).flat()
-        .find((tree) => tree?.id && tree.id !== 'global-floating-terminal')
+        .find((tree) => !isVirtualWorktree(tree?.id))
       return previous || (rows.length ? worktree(rows[0], current) :
         stored ? worktree({ wid: stored.id, tree: stored }, current) : null)
     }
@@ -194,7 +213,7 @@ export default function mountNewChat({
         ? { ...current, activeWorktreeId: target.wid, activeWorkspaceExecutionHostId: target.host }
         : current
     const choices = (target, current = state()) => {
-      const empty = { agents: [], initial: null, immediate: null, detected: null }
+      const empty = { agents: [], terminalOnly: [], initial: null, immediate: null, detected: null }
       if (!target || !current || !orca.detectedIds || !orca.preferences) return empty
       const context = workspaceState(current, target)
       const detected = orca.detectedIds(context, target.wid) ?? null
@@ -221,6 +240,9 @@ export default function mountNewChat({
         return program === 'available' || found.includes(agent)
       })
       const agents = installed.includes('opencode2') ? installed.filter((agent) => agent !== 'opencode') : installed
+      // 純正の切り替えに出てこない、端末だけで動くエージェント
+      const terminalOnly = availability ? agents.filter((agent) =>
+        availability.programStatus(context, agent, workspace, detected)?.chatEligibility === 'no') : agents
       const active = activeTabAgent(current, target)
       const activeHere = target.wid === current.activeWorktreeId ? active : null
       const previous = read(byWorktreeKey, {})
@@ -228,7 +250,7 @@ export default function mountNewChat({
       const globalAgent = lastAgent()
       const initial = [activeHere, perWorktree, active, prefs?.defaultTuiAgent, globalAgent].find((agent) => agents.includes(agent)) ?? agents[0]
       const immediate = [prefs?.defaultTuiAgent, perWorktree, globalAgent].find((agent) => agents.includes(agent)) ?? agents[0]
-      return { agents, initial, immediate, detected, endpoint, needsAvailability }
+      return { agents, terminalOnly, initial, immediate, detected, endpoint, needsAvailability }
     }
     const waitForAvailability = async ({ endpoint, needsAvailability }, signal) => {
       const availability = orca.nativeAvailability
@@ -291,7 +313,7 @@ export default function mountNewChat({
     const composers = () => [...document.querySelectorAll('[data-native-chat-root] .native-chat-composer-card')]
     const carryComposer = (view) => {
       const duration = motionMs('--cue-dur-morph')
-      const from = duration && view.root.isConnected && view.root.querySelector('.cue-home-card').getBoundingClientRect()
+      const from = duration && view.root.isConnected && view.root.querySelector('.native-chat-composer-card')?.getBoundingClientRect()
       if (!from?.width || !view.knownComposers) return
       const surface = document.createElement('div')
       surface.className = 'cue-home-carry'
@@ -319,20 +341,61 @@ export default function mountNewChat({
       }
       resources.frame(step)
     }
+    const markTrigger = ({ anchor, trigger }, open) => {
+      anchor?.classList.toggle('cue-nc-open', open)
+      trigger?.setAttribute('aria-expanded', String(open))
+    }
+    // launched には、送信で開いた会話のタブ ID（わからなければ true）を渡す。
     const closeHome = (restoreFocus = false, launched = false) => {
       if (!home) return
       if (launched) carryComposer(home)
-      const { root, tab, trigger, anchor, controller, switching } = home
+      const { root, tab, trigger, controller, switching, active, composer } = home
+      markTrigger(home, false)
       home = null
       closeMenu()
       switching?.abort()
       controller.abort()
-      dismiss(root)
-      tab?.remove()
+      // 送信の途中で閉じることがあるので、部品を外すのは純正の処理が一区切りしてから
+      const unmount = () => composer?.unmount()
+      const release = () => { resources.timeout(unmount, 0, unmount) }
+      if (root.isConnected) dismiss(root, release)
+      else release()
+      if (features.globalTabs?.enabled) features.globalTabs.settleDraft(launched ? (typeof launched === 'string' ? launched : state()?.activeTabId) : null)
+      tab.remove()
       observer?.refresh()
-      if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true })
-      anchor?.classList.remove('cue-nc-open')
-      trigger?.setAttribute('aria-expanded', 'false')
+      if (restoreFocus && active && trigger?.isConnected) trigger.focus({ preventScroll: true })
+    }
+    // ほかのタブへ移ったときは閉じずに裏へ回す。入力・選択・読み込みはそのまま続く。
+    const parkHome = () => {
+      if (!home?.active) return
+      const view = home
+      closeMenu()
+      view.active = false
+      view.awaitingProject = null
+      view.waitingPane = false
+      markTrigger(view, false)
+      view.root.remove()
+      attachHomeTab(view)
+      syncHome(view)
+      observer?.refresh()
+    }
+    const focusHome = (view) => { if (view.active && view.ready) view.composer?.focus() }
+    const showHome = (view) => {
+      if (!view.active) {
+        const current = state()
+        if (current?.activeView && current.activeView !== 'terminal') current.setActiveView?.('terminal')
+        view.active = true
+        view.root.dataset.resumed = 'true'   // 出し直すときは登場の動きを付けない（ほかのタブと同じ）
+        markTrigger(view, true)
+        const pane = homePane()
+        view.waitingPane = !pane
+        pane?.append(view.root)
+        view.navigation = navigation()
+        attachHomeTab(view)
+        syncHome(view)
+        observer?.refresh()
+      }
+      focusHome(view)
     }
     const finishLaunch = (target, agent, sequence, signal) => {
       if (signal.aborted) return
@@ -360,7 +423,22 @@ export default function mountNewChat({
       }
       return current?.activeTabId !== beforeTabId || tabCount(current, wid) > beforeCount
     }
-    const launch = async (target, agent, { prompt, model, effort, onSurfaceReady, onSurfacePending } = {}) => {
+    // チャットで開くときの起動計画に、添付と選んだスキルを載せる。端末で開くエージェントなら null（呼び出し側がパスを文章に添える）。
+    const planWithExtras = (current, target, agent, { requestId, prompt, options, files, skills }) => {
+      if (!orca.planLaunch || !orca.sealPlan) return null
+      const chosen = Object.keys(options).length ? { launchOptions: options, chatLaunchOptions: options } : {}
+      const plan = orca.planLaunch(workspaceState(current, target), {
+        requestId, agent, workspace: { kind: workspaceKindOf(target.wid), worktreeId: target.wid },
+        prompt: prompt ?? '', promptDelivery: 'auto-submit', ...chosen,
+      })
+      if (plan?.route !== 'structured-native-chat') return null
+      return orca.sealPlan({
+        ...plan,
+        ...(files.length ? { promptAttachments: files.map(({ path, connectionId }) => ({ path, previewUri: '', ...(connectionId ? { connectionId } : {}) })) } : {}),
+        ...(skills.length ? { promptSkills: skills } : {}),
+      })
+    }
+    const launch = async (target, agent, { prompt, files = [], skills = [], options = {}, onSurfaceReady, onSurfacePending } = {}) => {
       const signal = lifetime.signal
       let focusIntent
       try {
@@ -371,14 +449,18 @@ export default function mountNewChat({
           return false
         }
         const sequence = ++launchSequence
-        const options = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+        const choicesArgs = Object.keys(options).length ? { sessionOptions: options, chatSessionOptions: options } : {}
+        const requestId = window.crypto.randomUUID()
+        const plan = files.length || skills.length ? planWithExtras(current, target, agent, { requestId, prompt, options, files, skills }) : null
+        // 端末で開く場合は添付の仕組みがないので、パスを文章に添える。
+        const text = files.length ? [prompt, files.map(({ path }) => (/\s/.test(path) ? `"${path}"` : path)).join(' ')].filter(Boolean).join('\n\n') : prompt
         focusIntent = pendingFocus = orca.focus()
         const before = { wid: target.wid, host: target.host || 'local', tabId: null, beforeTabId: current.activeTabId, beforeCount: tabCount(current, target.wid) }
         const outcome = orca.launch({
-          agent, worktreeId: target.wid, requestId: window.crypto.randomUUID(), focusIntent,
+          agent, worktreeId: target.wid, focusIntent, ...(plan ? { agentSessionLaunchPlan: plan } : { requestId }),
           launchSource: 'tab_bar_quick_launch', workspaceExecutionHostId: target.host,
-          ...(prompt ? { prompt, promptDelivery: 'auto-submit' } : {}),
-          ...(model || effort ? { sessionOptions: options, chatSessionOptions: options } : {}),
+          ...(text ? { prompt: text, promptDelivery: 'auto-submit' } : {}),
+          ...choicesArgs,
         })
         if (!outcome?.surface || 'refused' in outcome) {
           focusIntent.cancel()
@@ -395,7 +477,7 @@ export default function mountNewChat({
           if (target.repoId && active.activeRepoId !== target.repoId) active.setActiveRepo?.(target.repoId)
           active.setActiveWorktree(target.wid, target.host, { skipActivationSpawn: true })
         }
-        if (outcome.surface.kind === 'local-terminal' || surfaceReady(state(), before)) onSurfaceReady?.(outcome.surface.kind)
+        if (outcome.surface.kind === 'local-terminal' || surfaceReady(state(), before)) onSurfaceReady?.(outcome.surface.kind, before.tabId)
         else onSurfacePending?.(before)
         if (outcome.surface.kind === 'local-terminal') {
           state()?.setActiveTabType?.('terminal', target.wid)
@@ -448,51 +530,58 @@ export default function mountNewChat({
       }
       return options
     }
-    const effortChoices = (model) => {
-      const entries = model?.efforts ?? model?.thinkingLevels
-      if (!Array.isArray(entries)) return []
-      const labels = effortLabels()
-      return entries.flatMap((entry) => {
-        const value = entry?.value ?? entry?.id
-        if (typeof value !== 'string' || !value) return []
-        return [{ value, label: Object.hasOwn(labels, value) ? labels[value] : entry.label ?? value }]
+    // 選択肢の表示は純正の計算に任せ、この画面で選んだもの（picks）だけを起動時に渡す（既定の解決は Orca）。
+    const refreshOptions = (view) => {
+      view.options = view.host.optionsFor({
+        agent: view.agent, target: view.endpoint?.target, settings: state()?.settings, catalog: view.catalog, picks: view.picks,
       })
     }
-    const savedOptions = (view) => state()?.settings?.nativeChatSessionOptions?.[view.agent]
-    const selectModel = (view, model, fallbackEffort) => {
-      const effort = savedOptions(view)?.valuesByModel?.[model?.id]?.effort ?? fallbackEffort
-      view.model = model
-      view.effort = !view.models.length || effortChoices(model).some((entry) => entry.value === effort) ? effort : undefined
+    const setOption = (view, id, value) => {
+      if (view.busy) return
+      view.picks = { ...view.picks, [id]: value }
+      refreshOptions(view)
+      if (id === 'model') {   // 新しいモデルにない推論などは既定へ戻す
+        const usable = ([key, picked]) => key === 'model' || view.options.some((option) => option.id === key &&
+          (!Array.isArray(option.kind?.choices) || option.kind.choices.some((choice) => choice.value === picked)))
+        view.picks = Object.fromEntries(Object.entries(view.picks).filter(usable))
+        refreshOptions(view)
+      }
+      syncHome(view)
     }
+    const switchAgent = (view, agent, picks) => {
+      if (view.busy || view.switching) return false
+      if (!view.agents.includes(agent)) { error(t('このエージェントは利用できません', 'This agent is not available')); return false }
+      if (view.agent === agent && !picks) return true
+      const changed = view.agent !== agent
+      view.agent = agent
+      view.picks = { ...picks }
+      if (changed) void loadCatalog(view)
+      else { refreshOptions(view); syncHome(view) }
+      return true
+    }
+    const canAttach = (view) => (view.endpoint?.target?.kind ?? 'local') === 'local' &&
+      (view.endpoint?.executionHostId ?? view.target.host ?? 'local') === 'local'
+    const refuseRemote = () => error(t('ローカル添付ファイルはリモートセッションでは使用できません', 'Local attachments are not available for remote sessions'))
+    const closeIcon = icon(24, '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>').replace('stroke-width="1.75"', 'stroke-width="2"')
     const createHomeTab = (view) => {
-      const tab = document.createElement('div')
-      tab.className = 'cue-home-tab'
+      const tab = createTab({
+        activate: () => showHome(view),
+        close: () => closeHome(true),
+        menu: (x, y) => {
+          const element = document.createElement('div')
+          element.className = 'cue-ctx cue-gt-menu'
+          element.setAttribute('role', 'menu')
+          tab.classList.add('cue-menu-open')
+          const release = () => tab.classList.remove('cue-menu-open')
+          const handle = window.UIRuntime?.ui?.openContextMenu?.({
+            x, y, menu: element, exit: exitAnimation, trigger: tab, onClose: release,
+            groups: [[tabMenuItem(closeIcon, t('閉じる', 'Close'), () => { handle?.close(true); if (home === view) closeHome(true) })]],
+          })
+          if (!handle) release()
+        },
+      })
+      tab.classList.add('cue-home-tab')
       tab.setAttribute('data-cue-home-tab', '')
-      tab.setAttribute('role', 'tab')
-      tab.setAttribute('aria-selected', 'true')
-      const tabLabel = newChatLabel()
-      tab.title = tabLabel
-      tab.innerHTML = `<span class="cue-home-tab-icon" aria-hidden="true"></span><span class="cue-home-tab-label">${tabLabel}</span>
-        <button type="button" class="cue-home-tab-close" aria-label="${t('新しいチャットを閉じる', 'Close new chat')}">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-        </button>`
-      const close = tab.querySelector('.cue-home-tab-close')
-      const listeners = { signal: view.controller.signal }
-      for (const type of ['pointerdown', 'mousedown']) resources.listen(close, type, (event) => event.stopPropagation(), listeners)
-      resources.listen(close, 'click', (event) => {
-        event.stopPropagation()
-        if (event.button === 0) closeHome(true)
-      }, listeners)
-      resources.listen(tab, 'auxclick', (event) => {
-        if (event.button !== 1) return
-        event.preventDefault()
-        event.stopPropagation()
-        closeHome(true)
-      }, listeners)
-      resources.listen(tab, 'click', (event) => {
-        event.stopPropagation()
-        view.input.focus({ preventScroll: true })
-      }, listeners)
       return tab
     }
     const isUsablePane = (el) => {
@@ -513,10 +602,13 @@ export default function mountNewChat({
       return Boolean(bar && isUsablePane(bar))
     }
     const attachHomeTab = (view) => {
-      const group = view.root.closest(homeGroupSelector)
-      const globalStrip = [...document.querySelectorAll(globalTabStripSelector)].find(isUsablePane) ?? null
-      const strip = globalStrip
-        ?? (group && [...group.querySelectorAll(tabStripSelector)].find(isUsablePane))
+      if (features.globalTabs?.enabled) {   // 横断タブでは、ほかのタブと同じ一覧に並べる
+        features.globalTabs.render()
+        return
+      }
+      delete view.tab.dataset.tabId
+      const group = (view.root.isConnected ? view.root : homePane())?.closest(homeGroupSelector)
+      const strip = (group && [...group.querySelectorAll(tabStripSelector)].find(isUsablePane))
         ?? (group && [...group.querySelectorAll(titlebarTabsSelector)].find(isUsableTitlebarSlot))
         ?? [...document.querySelectorAll(titlebarTabsSelector)].find(isUsableTitlebarSlot)
         ?? [...document.querySelectorAll(tabStripSelector)].find(isUsablePane)
@@ -531,120 +623,117 @@ export default function mountNewChat({
       }
     }
     const syncHome = (view) => {
-      const { pills, root, tab, input, send, busy, switching, agent, model, effort, loading, target } = view
-      const efforts = effortChoices(model)
-      const text = { worktree: targetDisplayName(target), agent: agent ? agentName(agent) : t('エージェント', 'Agent'),
-        model: model?.label ?? model?.id ?? t('モデル', 'Model'), effort: efforts.find((entry) => entry.value === effort)?.label ?? t('既定', 'Default') }
-      for (const [kind, pill] of Object.entries(pills)) {
-        pill.querySelector('.cue-home-pill-label').textContent = text[kind]
-        pill.disabled = busy || (kind !== 'worktree' && !!switching) ||
-          (kind === 'agent' && !view.agents.length) || (kind === 'model' && !view.models.length)
-      }
-      pills.model.hidden = !loading && !model
-      pills.effort.hidden = !efforts.length
-      if (loading) pills.model.dataset.loading = 'true'
-      else delete pills.model.dataset.loading
+      const { pills, root, tab, busy, switching, agent, target } = view
+      pills.worktree.querySelector('.cue-home-pill-label').textContent = targetDisplayName(target)
+      pills.worktree.disabled = busy
+      const name = agent ? agentName(agent) : t('エージェント', 'Agent')
+      pills.agent.querySelector('.cue-home-pill-label').textContent = name
+      pills.agent.disabled = busy || !!switching || !view.agents.length
+      pills.agent.hidden = !view.terminalOnly.length
       if (switching) pills.agent.dataset.loading = 'true'
       else delete pills.agent.dataset.loading
-      agentIcon(root.querySelector('.cue-home-head-icon'), agent, true)
+      agentIcon(view.headIcon ?? root.querySelector('.cue-home-head-icon'), agent, true)
       agentIcon(pills.agent.querySelector('.cue-home-pill-icon'), agent, true)
-      const tabIcon = tab.querySelector('.cue-home-tab-icon')
+      const tabIcon = tab.querySelector('.cue-gt-icon')
       agentIcon(tabIcon, agent, false)
       if (!tabIcon.firstElementChild) tabIcon.innerHTML = penIcon(14)
+      paintTab(tab, { title: newChatLabel(), status: busy ? 'working' : '', active: view.active })
       if (busy) tab.dataset.busy = 'true'
       else delete tab.dataset.busy
-      input.disabled = busy
-      send.disabled = busy || !!switching || !agent
-      if (busy) send.dataset.busy = 'true'
-      else delete send.dataset.busy
-      const empty = !input.value.trim()
-      if (empty) send.dataset.empty = 'true'
-      else delete send.dataset.empty
-      send.setAttribute('aria-label', empty ? t('新しいチャットを開く', 'Open new chat') : t('送信', 'Send'))
+      // 入力欄は、見えているものが変わったときだけ描き直す
+      const shown = [view.options, agent, target.wid, view.endpoint, busy, switching]
+      if (!view.composer || (view.shown && shown.every((value, index) => value === view.shown[index]))) return
+      view.shown = shown
+      view.composer.update()
     }
-    const loadModels = async (view, preferredModel = null, preferredEffort = undefined) => {
-      const generation = ++view.modelGeneration
+    const loadCatalog = async (view) => {
+      const generation = ++view.generation
       const { target, agent, endpoint } = view
-      const saved = savedOptions(view)
-      view.models = []
-      const initialModel = preferredModel ?? (saved?.model ? { id: saved.model, label: saved.model } : null)
-      selectModel(view, initialModel, preferredEffort)
-      if (preferredEffort !== undefined && initialModel) view.effort = preferredEffort
-      view.loading = !!(agent && orca.rpc)
+      const current = () => home === view && generation === view.generation
+      view.catalog = null
+      refreshOptions(view)
       syncHome(view)
-      if (!view.loading) return
-      let models = []
-      let configured = null
+      if (!agent || !orca.rpc) return
+      let catalog
       try {
         const rpcTarget = endpoint?.target ?? { kind: 'local' }
         const baseParams = { agent, ...(target.wid ? { worktree: 'id:' + target.wid } : {}) }
-        let catalog = await orca.rpc(rpcTarget, 'agentSession.modelCatalog', baseParams)
+        catalog = await orca.rpc(rpcTarget, 'agentSession.modelCatalog', baseParams)
         for (let attempt = 0; attempt < 2 && catalog && (catalog.listingInProgress || catalog.waitExpired) &&
             !(Array.isArray(catalog.models) && catalog.models.length); attempt++) {
-          if (home !== view || generation !== view.modelGeneration) return
+          if (!current()) return
           catalog = await orca.rpc(rpcTarget, 'agentSession.modelCatalog', { ...baseParams, waitForListing: true })
         }
-        if (Array.isArray(catalog?.models)) models = catalog.models.filter((model) => typeof model?.id === 'string' && model.id)
-        if (catalog?.configured && typeof catalog.configured === 'object') configured = catalog.configured
       } catch {}
-      if (home !== view || generation !== view.modelGeneration) return
-      if (models.length) {
-        view.models = models
-        const preferred = (preferredModel?.id ? models.find((model) => model.id === preferredModel.id) : null) ??
-          models.find((model) => model.id === saved?.model) ??
-          (configured?.model ? models.find((model) => model.id === configured.model) : null) ??
-          models.find((model) => model.isDefault) ?? models[0]
-        const fallbackEffort = preferredModel?.id && preferred?.id === preferredModel.id && preferredEffort !== undefined
-          ? preferredEffort
-          : (configured?.model === preferred?.id ? configured?.effort : undefined)
-        selectModel(view, preferred, fallbackEffort)
-        if (preferredModel?.id && preferred?.id === preferredModel.id && preferredEffort !== undefined &&
-            effortChoices(preferred).some((entry) => entry.value === preferredEffort)) {
-          view.effort = preferredEffort
-        }
-      }
-      view.loading = false
+      if (!current() || !Array.isArray(catalog?.models)) return
+      view.catalog = catalog
+      refreshOptions(view)
       syncHome(view)
     }
-    const setHomeTarget = async (view, target) => {
+    const setHomeTarget = (view, target) => {
       view.switching?.abort()
       const attempt = view.switching = new AbortController()
-      view.modelGeneration++
-      Object.assign(view, { target, agent: null, agents: [], model: null, models: [], effort: null, loading: false })
+      view.generation++
+      view.target = target
       syncHome(view)
-      let options
-      try { options = await prepareChoices(target, attempt.signal) } catch {}
-      if (home !== view || attempt.signal.aborted) return
-      view.switching = null
-      view.agents = options?.agents ?? []
-      view.agent = options?.initial
-      view.endpoint = options?.endpoint
-      if (!view.agent) error(t('利用できるエージェントがありません', 'No available agents'))
-      void loadModels(view)
+      const run = async () => {
+        let options
+        try { options = await prepareChoices(target, attempt.signal) } catch {}
+        if (home !== view || attempt.signal.aborted) return
+        view.switching = null
+        view.agents = options?.agents ?? []
+        view.terminalOnly = options?.terminalOnly ?? []
+        view.endpoint = options?.endpoint
+        const agent = options?.initial
+        if (view.agent !== agent) view.picks = {}   // 選んだモデルや権限は、同じエージェントのときだけ引き継ぐ
+        view.agent = agent
+        if (!agent) error(t('利用できるエージェントがありません', 'No available agents'))
+        void loadCatalog(view)
+      }
+      return view.switched = run()
     }
-    const navigation = (current = state()) => [current?.activeTabId, current?.activeWorktreeId, current?.activeView]
-    const submitHome = async (view) => {
-      if (view.busy || view.switching || !view.agent) return
-      const draft = view.input.value
-      view.submittingDraft = draft
+    // どの画面・どのタブを見ているか。tabs はその時点で開いていたタブ（後で閉じられたかを見分ける）。
+    const navigation = (current = state()) => {
+      const wid = current?.activeWorktreeId
+      const groups = current?.groupsByWorktree?.[wid]
+      const groupTab = Array.isArray(groups) ? groups.find((group) => group.id === current.activeGroupIdByWorktree?.[wid])?.activeTabId : null
+      return { at: [current?.activeTabId, groupTab, wid, current?.activeView], tabs: [current?.activeTabId, groupTab].filter((id) => isOpenTab(current, id)) }
+    }
+    const isOpenTab = (current, id) => Boolean(id) && Object.values(current?.unifiedTabsByWorktree ?? {})
+      .some((tabs) => Array.isArray(tabs) && tabs.some((tab) => tab?.id === id || tab?.entityId === id))
+    const followNavigation = (view, current) => {
+      const next = navigation(current)
+      if (next.at.every((value, index) => value === view.navigation.at[index])) return
+      // 裏のタブが閉じられただけなら、新しいチャットは表示したままにする。
+      if (view.navigation.tabs.some((id) => !isOpenTab(current, id))) view.navigation = next
+      else parkHome()
+    }
+    // 純正の入力欄からの送信。false を返すと、純正が文章と添付を入力欄へ戻す（画面を閉じたあとでも戻る）。
+    const submitHome = async (view, { text = '', files = [], skills = [] } = {}) => {
+      if (view.busy) return false
+      if (view.switching) await view.switched   // 行き先を変えた直後なら、エージェントが決まるまで待つ
+      if (home !== view || view.busy) return false
+      if (!view.agent) { error(t('利用できるエージェントがありません', 'No available agents')); return false }
+      if (files.length && !canAttach(view) && !files.every((item) => item.connectionId)) { refuseRemote(); return false }
+      const draft = view.submittingDraft = text ? readDraft() || text : ''
       closeMenu()
       view.busy = true
       view.knownComposers = new Set(composers())
       syncHome(view)
       const success = await launch(view.target, view.agent, {
-        prompt: draft.trim(), model: view.model?.id, effort: view.effort,
-        onSurfaceReady: (kind) => {
+        prompt: text.trim(), files, skills, options: view.picks,
+        onSurfaceReady: (kind, tabId) => {
           if (home === view) {
             clearSubmittedDraft(view)
-            closeHome(false, kind !== 'local-terminal')
+            closeHome(false, kind !== 'local-terminal' && (tabId || true))
           }
         },
         onSurfacePending: (before) => { if (home === view) view.pendingLaunch = before },
       })
       if (success) {
         clearSubmittedDraft(view)
-        if (home === view) closeHome(false, true)
-        return
+        if (home === view) closeHome(false, view.pendingLaunch?.tabId || true)
+        return true
       }
       if (home === view) {
         writeDraft(draft)
@@ -652,22 +741,17 @@ export default function mountNewChat({
         view.pendingLaunch = null
         view.busy = false
         syncHome(view)
-        view.input.focus({ preventScroll: true })
-      } else if (!home && draft.trim() && !lifetime?.signal.aborted) {
+        resources.timeout(() => focusHome(view), 0)
+      } else if (!home && (draft.trim() || files.length) && !lifetime?.signal.aborted) {
+        // 会話が開いたあとで失敗したときは、純正が下書きを戻してから開き直す
         writeDraft(draft)
-        openHome(view.target, view.trigger?.isConnected ? view.trigger : null, {
-          agents: view.agents,
-          initial: view.agent,
-          endpoint: view.endpoint,
-          preferredModel: view.model,
-          preferredEffort: view.effort,
-        })
-        if (home) {
-          home.input.value = draft
-          syncHome(home)
-          home.input.focus({ preventScroll: true })
-        }
+        resources.timeout(() => {
+          if (!home && lifetime && !lifetime.signal.aborted) openHome(view.target, view.trigger?.isConnected ? view.trigger : null, {
+            agents: view.agents, terminalOnly: view.terminalOnly, initial: view.agent, endpoint: view.endpoint, picks: view.picks,
+          }, view.host)
+        }, 0)
       }
+      return false
     }
     const choose = (index) => {
       const entry = menu?.entries[index]
@@ -695,23 +779,14 @@ export default function mountNewChat({
       closeMenu(true)
       if (kind === 'worktree') {
         if (worktreeKey(view.target) !== entry.value) void setHomeTarget(view, entry.target)
-      } else if (kind === 'agent') {
-        if (view.agent !== entry.value) {
-          view.agent = entry.value
-          void loadModels(view)
-        }
-      } else {
-        if (kind === 'model') selectModel(view, entry.model)
-        else view.effort = entry.value
-        syncHome(view)
-      }
+      } else switchAgent(view, entry.value)
     }
     const openMenu = (view, button) => {
       const toggle = menu?.button === button
       closeMenu(toggle)
       if (toggle || view.busy || button.disabled) return
       const kind = button.dataset.cueHomePicker
-      const selected = { worktree: worktreeKey(view.target), agent: view.agent, model: view.model?.id, effort: view.effort }[kind]
+      const selected = kind === 'worktree' ? worktreeKey(view.target) : view.agent
       const entries = kind === 'worktree' ? (() => {
         const targets = worktrees()
         const repoCounts = new Map()
@@ -726,11 +801,7 @@ export default function mountNewChat({
             : target.repo
           return { value: worktreeKey(target), label, sub, target }
         })
-      })() : kind === 'agent'
-        ? view.agents.map((agent) => ({ value: agent, label: agentName(agent) }))
-        : kind === 'model' ? view.models.map((model) =>
-          ({ value: model.id, label: model.label ?? model.id, sub: model.description, model }))
-          : effortChoices(view.model)
+      })() : view.agents.map((agent) => ({ value: agent, label: agentName(agent) }))
       const workspaceCount = entries.length
       if (kind === 'worktree' && typeof state()?.openModal === 'function') {
         if (!isProjectWorktreeBlocked(view.target.repoId)) entries.push({ action: 'new-worktree', label: t('新しいワークツリー…', 'New worktree…'), icon: plus })
@@ -762,7 +833,7 @@ export default function mountNewChat({
           item.insertAdjacentHTML('beforeend', '<span class="cue-home-pop-check" aria-hidden="true"></span>')
         }
         if (kind === 'agent') agentIcon(item.firstElementChild, entry.value, true)
-        else if (kind === 'worktree') { item.firstElementChild.innerHTML = entry.icon ?? folder; item.firstElementChild.hidden = false }
+        else { item.firstElementChild.innerHTML = entry.icon ?? folder; item.firstElementChild.hidden = false }
         item.querySelector('.cue-home-pop-name').textContent = entry.label
         if (entry.sub) {
           const sub = document.createElement('span')
@@ -797,7 +868,8 @@ export default function mountNewChat({
       [...document.querySelectorAll('[data-workspace-shell-content] > .relative')].find(isUsablePane) ??
       [...document.querySelectorAll('[data-workspace-shell-content]')].find(isUsablePane) ??
       null
-    const openHome = (target, trigger, options) => {
+    const anchorOf = (trigger) => trigger?.closest('.cue-nc-row, [data-repo-header-id], ' + surfaceSelector)
+    const openHome = (target, trigger, options, host) => {
       const pane = homePane()
       if (!pane) { error(); return }
       const root = document.createElement('div')
@@ -805,54 +877,54 @@ export default function mountNewChat({
       root.setAttribute('data-cue-home', '')
       root.setAttribute('role', 'dialog')
       root.setAttribute('aria-label', newChatLabel())
-      const pill = (kind, logo) => `<button type="button" class="cue-home-pill" data-cue-home-picker="${kind}" aria-haspopup="menu" aria-expanded="false">${logo === undefined ? '' : `<span class="cue-home-pill-icon" aria-hidden="true">${logo}</span>`}<span class="cue-home-pill-label"></span><span class="cue-home-pill-caret" aria-hidden="true"></span></button>`
+      const pill = (kind, logo) => `<button type="button" class="cue-home-pill" data-cue-home-picker="${kind}" aria-haspopup="menu" aria-expanded="false"><span class="cue-home-pill-icon" aria-hidden="true">${logo}</span><span class="cue-home-pill-label"></span><span class="cue-home-pill-caret" aria-hidden="true"></span></button>`
+      // 行き先の行は純正の入力欄と同じ左右の余白・幅（.native-chat-composer-gutter と --chat-content-max-width）に置く
       root.innerHTML = `<div class="cue-home-panel"><div class="cue-home-inner">
         <div class="cue-home-head"><span class="cue-home-head-icon" aria-hidden="true" hidden></span><h1 class="cue-home-title">${t('何に取り組みましょうか？', 'What would you like to work on?')}</h1></div>
-        <div class="cue-home-card"><textarea class="cue-home-input" rows="2" placeholder="${t('メッセージを入力…', 'Type a message…')}" aria-label="${t('メッセージ', 'Message')}"></textarea>
-          <div class="cue-home-bar"><div class="cue-home-bar-left">${pill('worktree', folder)}</div>
-            <div class="cue-home-bar-right">${pill('agent', '')}${pill('model')}${pill('effort')}<button type="button" class="cue-home-send" data-empty="true" aria-label="${t('新しいチャットを開く', 'Open new chat')}">${arrow}</button></div>
-          </div>
-        </div>
+        <div class="cue-home-composer"></div>
+        <div class="cue-home-place native-chat-composer-gutter"><div class="cue-home-place-row">${pill('worktree', folder)}${pill('agent', '')}</div></div>
       </div></div>`
-      // 会話の入力欄と同じ文字の大きさにする（Orca の文字サイズの設定は会話の画面だけが持つ）
-      const appearance = document.querySelector('.native-chat-appearance')
-      if (appearance) for (const name of ['--chat-font-size', '--chat-line-height']) {
-        const value = getComputedStyle(appearance).getPropertyValue(name).trim()
-        if (value) root.style.setProperty(name, value)
-      }
-      const input = root.querySelector('.cue-home-input')
-      const send = root.querySelector('.cue-home-send')
+      const headIcon = root.querySelector('.cue-home-head-icon')
       const pills = Object.fromEntries([...root.querySelectorAll('[data-cue-home-picker]')].map((button) =>
         [button.dataset.cueHomePicker, button]))
-      const anchor = trigger?.closest('.cue-nc-row, [data-repo-header-id], ' + surfaceSelector)
+      const anchor = anchorOf(trigger)
       const controller = resources.controller()
       const view = home = {
-        root, trigger, anchor, controller, input, send, pills, target, agents: options.agents,
-        agent: options.initial, endpoint: options.endpoint, navigation: navigation(), opening: true, modelGeneration: 0, models: [],
+        root, headIcon, trigger, anchor, controller, pills, host, target, agents: options.agents, terminalOnly: options.terminalOnly,
+        agent: options.initial, endpoint: options.endpoint, picks: options.picks ?? {}, options: [], catalog: null,
+        navigation: navigation(), opening: true, generation: 0, active: true,
       }
       view.tab = createHomeTab(view)
-      const savedDraft = readDraft()
-      if (savedDraft) input.value = savedDraft
       const listeners = { signal: controller.signal }
-      resources.listen(input, 'input', () => {
-        writeDraft(view.input.value)
-        syncHome(view)
-      }, listeners)
-      resources.listen(send, 'click', () => { void submitHome(view) }, listeners)
       for (const button of Object.values(pills)) resources.listen(button, 'click', () => openMenu(view, button), listeners)
-      anchor?.classList.add('cue-nc-open')
-      trigger?.setAttribute('aria-expanded', 'true')
+      markTrigger(view, true)
       try {
         pane.append(root)
-        attachHomeTab(view)
+        if (features.globalTabs?.enabled) features.globalTabs.placeDraft()
+        else attachHomeTab(view)
         observer?.refresh()
-        input.focus({ preventScroll: true })
-        if (savedDraft) input.setSelectionRange?.(savedDraft.length, savedDraft.length)
+        refreshOptions(view)
+        view.composer = host.mount(root, {
+          content: root.firstElementChild, slot: root.querySelector('.cue-home-composer'), className: 'cue-home-zone',
+          initialText: readDraft(),
+          read: () => ({
+            scope: composerScope, agent: view.agent ?? view.agents[0] ?? options.initial, worktreeId: view.target.wid,
+            target: view.endpoint?.target ?? { kind: 'local' }, environmentId: view.endpoint?.target?.environmentId ?? null,
+            options: view.options, canSwitchAgent: !view.busy && !view.switching,
+          }),
+          send: (text, files, extra) => submitHome(view, { text, files, skills: extra?.skills }),
+          setOption: (id, value) => setOption(view, id, value),
+          switchAgent: async (agent, picks) => switchAgent(view, agent, picks),
+          onDraftChange: writeDraft,
+          onReady: () => { view.ready = true; focusHome(view) },
+          onFail: () => { composerPromise = null; if (home === view) closeHome(true); error() },
+        })
+        focusHome(view)
       } finally {
         view.navigation = navigation()
         view.opening = false
       }
-      void loadModels(view, options.preferredModel ?? null, options.preferredEffort)
+      void loadCatalog(view)
     }
     const cancelActivation = () => {
       pendingActivation?.abort()
@@ -866,13 +938,12 @@ export default function mountNewChat({
         let previous = sidebarSnapshot(state())
         unsubscribeStore = orca.store.subscribe((current = state()) => {
           if (home) {
-            syncAddedProject()
+            if (home.active) syncAddedProject()
             if (home?.busy && home.pendingLaunch && surfaceReady(current, home.pendingLaunch)) {
               clearSubmittedDraft(home)
-              closeHome(false, true)
+              closeHome(false, home.pendingLaunch.tabId || true)
             }
-            if (home && !home.opening && !home.busy && !home.awaitingProject &&
-                navigation(current).some((value, index) => value !== home.navigation[index])) closeHome()
+            if (home?.active && !home.opening && !home.busy && !home.awaitingProject) followNavigation(home, current)
           }
           const next = sidebarSnapshot(current)
           if (next.length !== previous.length || next.some((value, index) => value !== previous[index])) schedule()
@@ -889,9 +960,9 @@ export default function mountNewChat({
     }
     const activate = async (button) => {
       cancelActivation()
-      const toggle = home?.trigger === button
-      closeHome(toggle)
-      if (toggle) return
+      if (quickLaunch()) closeHome()
+      // 新しいチャットは 1 つだけ。左上のボタンか、開いたときと同じペンなら、そのまま表示する。
+      else if (home && (home.trigger === button || button === topRow?.firstElementChild)) { showHome(home); return }
       const attempt = pendingActivation = new AbortController()
       const { signal } = attempt
       const repoHeader = button.closest('[data-repo-header-id].cue-flat-repo')
@@ -909,20 +980,29 @@ export default function mountNewChat({
           error()
           return
         }
-        const options = await prepareChoices(target, signal)
+        const [options, composer] = await Promise.all([prepareChoices(target, signal), quickLaunch() ? null : loadComposer()])
         if (signal.aborted) return
         sync()
         const verified = worktree(target, state())
         if (!verified) return
         if (!options.agents.length) error(t('利用できるエージェントがありません', 'No available agents'))
         else if (quickLaunch()) void launch(verified, options.immediate)
+        else if (!composer) void launch(verified, options.initial)   // 部品が見つからなければ、空のチャットをそのまま開く
         else {
           const sameHeader = button.isConnected && (!clickedRepoId ||
             button.closest('[data-repo-header-id]')?.getAttribute('data-repo-header-id') === clickedRepoId)
           const fallbackTrigger = [...(flatPairs?.byRepo ?? [])].find(([, entry]) =>
             entry.repoId === verified.repoId && entry.wid === verified.wid &&
             entry.host === (verified.host || 'local'))?.[0]?.querySelector('.cue-wt-newchat')
-          openHome(verified, sameHeader ? button : fallbackTrigger ?? topRow?.firstElementChild, options)
+          const trigger = sameHeader ? button : fallbackTrigger ?? topRow?.firstElementChild
+          if (home) {   // 別のプロジェクトのペンなら、開いている新しいチャットの行き先を移す
+            markTrigger(home, false)
+            home.trigger = trigger
+            home.anchor = anchorOf(trigger)
+            markTrigger(home, home.active)
+            showHome(home)
+            if (!home.busy && worktreeKey(home.target) !== worktreeKey(verified)) void setHomeTarget(home, verified)
+          } else openHome(verified, trigger, options, composer)
         }
       } catch (cause) {
         console.warn('[cue:new-chat]', cause)
@@ -989,13 +1069,17 @@ export default function mountNewChat({
       const native = shell?.querySelector(sidebarSearchSelector)
       const replacement = shell?.querySelector('.cue-vs-box')
       const search = replacement && replacement.nextElementSibling !== native ? replacement : native || replacement
-      if (search) {
+      const nav = search?.closest?.('[data-contextual-tour-target="sidebar-navigation"]')
+      let searchRow = search
+      while (nav && searchRow?.parentElement && searchRow.parentElement !== nav) searchRow = searchRow.parentElement
+      if (searchRow) {
         for (const extra of shell.querySelectorAll('.cue-nc-row')) {
           if (extra !== topRow) extra.remove()
         }
         topRow ??= createTop()
-        // Vault Search keeps its hidden native button adjacent to the replacement input.
-        if (search.nextElementSibling !== topRow) search.after(topRow)
+        // Vault Search keeps its hidden native button adjacent to the replacement input;
+        // place the New Chat row directly under the search row inside sidebar-navigation.
+        if (searchRow.nextElementSibling !== topRow) searchRow.after(topRow)
         const target = destination(rows, current)
         const agent = quickMode ? choices(target, current).immediate : null
         const main = topRow.firstElementChild
@@ -1056,13 +1140,19 @@ export default function mountNewChat({
       }
       for (const [slot, button] of pens) if (!slots.has(slot)) removePen(slot, button)
       if (home) {
-        syncAddedProject()
-        if (!home.root.isConnected || !isUsablePane(home.root.parentElement)) {
+        if (home.active) syncAddedProject()
+        if (home.active && (!home.root.isConnected || !isUsablePane(home.root.parentElement))) {
           const pane = homePane()
-          if (pane) pane.append(home.root)
-          else if (!home.awaitingProject && !home.projectModalOpen) closeHome()
+          if (pane) {
+            pane.append(home.root)
+            if (home.waitingPane) {
+              home.waitingPane = false
+              home.navigation = navigation()
+              focusHome(home)
+            }
+          } else if (!home.waitingPane && !home.awaitingProject && !home.projectModalOpen) parkHome()
         }
-        if (home?.root.isConnected && !home.busy) {
+        if (!home.busy) {
           attachHomeTab(home)
           syncHome(home)
         }
@@ -1092,10 +1182,10 @@ export default function mountNewChat({
       ] : []),
     ]
     const outside = (event) => {
-      if (event.target.closest?.('.cue-home-tab, .cue-gt-close')) return
-      if (event.target.closest?.(navigationSelector)) {
+      if (event.target.closest?.('.cue-home-tab')) return
+      if (event.button === 0 && event.target.closest?.(navigationSelector) && !event.target.closest(navigationIgnore)) {
         cancelActivation()
-        closeHome()
+        parkHome()
         return
       }
       if (menu?.element.contains(event.target) || menu?.button.contains(event.target)) return
@@ -1120,21 +1210,25 @@ export default function mountNewChat({
       }))
     }
     const blur = () => { cancelActivation(); closeMenu() }
+    // 純正の候補（@・/）やメニューが開いている間の Escape は、純正に任せる
+    const nativeLayerOpen = (view) => !!view.root.querySelector('.cue-home-composer [aria-expanded="true"]') ||
+      !!document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"][data-state="open"]')
     const keydown = (event) => {
       if (event.isComposing || event.keyCode === 229) return
-      if (event.key === 'Escape' && (home || pendingActivation)) {
+      if (event.key === 'Escape' && (home?.active || pendingActivation)) {
         const modal = state()?.activeModal
         if (modal && modal !== 'none') return
+        if (!menu && home?.active && nativeLayerOpen(home)) return
         event.preventDefault()
         event.stopPropagation()
         cancelActivation()
         if (menu) closeMenu(true)
-        else closeHome(true)
+        else if (home?.active) closeHome(true)
         return
       }
-      if (!home) return
-      if (event.key === 'Enter' && home.root.contains(event.target) &&
-          ((event.ctrlKey || event.metaKey) || (event.target === home.input && !event.shiftKey && home.input.value.trim()))) {
+      if (!home?.active) return
+      // 文章の送信は純正が受ける。空のまま Ctrl/Cmd+Enter を押すと、空のチャットを開く
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && home.root.contains(event.target) && home.composer?.isEmpty()) {
         event.preventDefault()
         event.stopPropagation()
         void submitHome(home)
@@ -1207,33 +1301,30 @@ export default function mountNewChat({
         const group = home ? (home.root.isConnected ? home.root.closest(homeGroupSelector) ?? home.root.parentElement : homePane()) : false
         const rawStrip = (home || quickMode) ? (group?.querySelector?.(tabStripSelector) ?? document.querySelector(tabStripSelector)) : false
         const strip = rawStrip ? (!group?.contains?.(rawStrip) ? rawStrip : false) : rawStrip
-        const rawGlobalStrip = home ? document.querySelector(globalTabStripSelector) : false
-        const globalStrip = (rawGlobalStrip && !group?.contains?.(rawGlobalStrip)) ? rawGlobalStrip : false
         const rawTitlebar = home ? document.querySelector('.titlebar') : false
         const titlebar = rawTitlebar ? (!group?.contains?.(rawTitlebar) ? rawTitlebar : false) : rawTitlebar
         return [
           document.querySelector(shellSelector),
           group,
           strip,
-          globalStrip,
           titlebar,
         ]
-      }, `${shellSelector}, ${paneHostSelector}, ${tabStripSelector}, ${globalTabStripSelector}, .cue-gt-bar, .titlebar, ${titlebarTabsSelector}`, { childList: true, subtree: true, attributes: true,
+      }, `${shellSelector}, ${paneHostSelector}, ${tabStripSelector}, .titlebar, ${titlebarTabsSelector}`, { childList: true, subtree: true, attributes: true,
         attributeFilter: ['aria-current', 'data-worktree-id', 'data-agent-icon', 'data-sidebar-content-shell', 'data-index', 'data-repo-header-id', 'data-worktree-virtual-row-key'],
       }, (records) => {
-        const relevant = records.filter(({ target }) => !isLiveOutput(target))
+        const relevant = records.filter(({ target }) => !isLiveOutput(target) && (target === home?.root || !home?.root.contains(target)))
         if (affectsSelector(relevant, shellSelector) ||
             ((quickMode || home) && affectsSelector(relevant, '[data-agent-icon]')) ||
-            (home && (!home.root.isConnected || !home.tab.isConnected || affectsSelector(relevant, paneHostSelector, false) ||
-              affectsSelector(relevant, tabStripSelector) || affectsSelector(relevant, globalTabStripSelector) ||
-              affectsSelector(relevant, '.cue-gt-bar') || affectsSelector(relevant, '.titlebar') ||
-              affectsSelector(relevant, titlebarTabsSelector)))) schedule()
+            (home && ((home.active && !home.root.isConnected) || !home.tab.isConnected || affectsSelector(relevant, paneHostSelector, false) ||
+              // 横断タブの帯は自分で描き直すので、ここでは純正の帯だけを見る
+              (!features.globalTabs?.enabled && (affectsSelector(relevant, tabStripSelector) || affectsSelector(relevant, '.titlebar')))))) schedule()
       }, schedule)
       void ensureAdapter(signal)
       sync()
     }
     const unsubscribePref = onPrefChange(applyPref)
-    features.newChat = { diagnostics, stop: () => {
+    features.newChat = { diagnostics, park: parkHome, refresh: schedule,
+      draft: () => home && { el: home.tab, active: home.active, agent: home.agent }, stop: () => {
       stopped = true
       unsubscribePref()
       teardown()

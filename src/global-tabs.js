@@ -17,28 +17,18 @@ export default function mountGlobalTabs({
   trackMoves,
   loadTabCommands,
   closeTab,
+  createTab,
+  paintTab,
+  tabMenuItem,
 }) {
   // 10. プロジェクトを跨いで「開いている会話」をタブバーへ一覧表示するモード
   whenReady(() => {
     const TITLEBAR_TABS_SEL = '.titlebar #titlebar-tabs'
     const TAB_GROUP_STRIP_SEL = '[data-tab-group-strip-id]'
     const ORDER_KEY = 'cue:global-tab-order'
+    const DRAFT_ID = 'cue-new-chat'   // 新しいチャットのタブ。並び順は会話のタブと同じ一覧で持つ
     const FALLBACK_ICONS = agentFallbackIcons
-    const CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
     const PLUS_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'
-    const PIN_SVG = '<svg class="cue-gt-pin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>'
-    // 純正タブの状態表示（client の AgentStatusIndicator）と同じ要素。回転は純正の agent-working-spinner に任せる。
-    const SPINNER_HTML = '<span aria-hidden="true" data-agent-spinner="" class="agent-working-spinner"></span>'
-    const BELL_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>'
-    const STATUS_LABEL = {
-      working: ['作業中', 'Working'],
-      monitoring: ['バックグラウンド作業を監視中', 'Monitoring background tasks'],
-      permission: ['承認待ち', 'Needs approval'],
-      unread: ['未読の完了', 'Unread agent completion'],
-      failed: ['失敗', 'Failed'],
-      interrupted: ['中断', 'Interrupted'],
-      unconfirmed: ['確認できません', 'Couldn’t confirm'],
-    }
     const STATUS_FRESH_MS = 30 * 60 * 1000
     // 純正タブの右クリックメニュー（SortableTabContextMenu）と同じ印・文言・色。
     const lucide = (name, body) => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-${name}" aria-hidden="true">${body}</svg>`
@@ -266,8 +256,6 @@ export default function mountGlobalTabs({
       if (status === 'working' || status === 'permission' || status === 'monitoring') return status
       return hasUnreadCompletion(state, tab.id) ? 'unread' : status
     }
-    const STATUS_MARKUP = { working: SPINNER_HTML, unread: BELL_SVG }
-
     const tabTitleOf = (state, tab, wid, domTitles) => {
       const custom = (tab.customLabel || tab.customTitle || '').trim()
       if (custom) return custom
@@ -322,6 +310,10 @@ export default function mountGlobalTabs({
       return true
     }
 
+    const sortTabs = (list) => {
+      const orderPos = new Map(tabOrder.map((id, i) => [id, i]))
+      return list.sort((a, b) => (orderPos.get(a.id) ?? 1e9) - (orderPos.get(b.id) ?? 1e9))
+    }
     const collectTabs = (state) => {
       const groups = state?.unifiedTabsByWorktree
       if (!groups || typeof groups !== 'object') return []
@@ -346,19 +338,14 @@ export default function mountGlobalTabs({
           raw.push({ ...tab, worktreeId: tabWid, active })
         }
       }
-      const orderPos = new Map(tabOrder.map((id, i) => [id, i]))
-      raw.sort((a, b) => {
-        const pa = orderPos.has(a.id) ? orderPos.get(a.id) : 1e9
-        const pb = orderPos.has(b.id) ? orderPos.get(b.id) : 1e9
-        return pa - pb
-      })
-      return raw
+      return sortTabs(raw)
     }
 
     const activateGlobalTab = (tab) => {
       const store = getStore()
       const state = store?.getState?.()
       if (!state || !tab) return
+      features.newChat?.park?.()
       const wid = tab.worktreeId
       const { repo, host } = findWorktreeInfo(state, wid)
       if (state.activeView && state.activeView !== 'terminal') {
@@ -443,18 +430,7 @@ export default function mountGlobalTabs({
       const menu = document.createElement('div')
       menu.className = 'cue-ctx cue-gt-menu'
       menu.setAttribute('role', 'menu')
-      const item = (icon, label, run, { disabled = false, shortcut = '' } = {}) => {
-        const b = document.createElement('button')
-        b.type = 'button'
-        b.className = 'uir-menu-item cue-ctx-item'
-        b.setAttribute('role', 'menuitem')
-        b.innerHTML = icon + '<span></span>' + (shortcut ? '<kbd class="uir-menu-shortcut"></kbd>' : '')
-        b.children[1].textContent = label
-        if (shortcut) b.lastChild.textContent = shortcut
-        if (disabled) { b.disabled = true; b.setAttribute('aria-disabled', 'true') }
-        b.addEventListener('click', () => { menuHandle?.close(true); run() })
-        return b
-      }
+      const item = (icon, label, run, options) => tabMenuItem(icon, label, () => { menuHandle?.close(true); run() }, options)
       const colors = document.createElement('div')
       colors.className = 'cue-gt-colors'
       const head = document.createElement('div')
@@ -732,78 +708,53 @@ export default function mountGlobalTabs({
       return bar
     }
 
-    const createTabEl = () => {
-      const el = document.createElement('div')
-      el.className = 'cue-gt-tab'
-      el.setAttribute('role', 'tab')
-      el.tabIndex = 0
-      el.innerHTML = '<span class="cue-gt-unread" aria-hidden="true" hidden></span>'
-        + '<span class="cue-gt-status" hidden></span>'
-        + '<span class="cue-gt-icon" aria-hidden="true"></span>'
-        + '<span class="cue-gt-title"></span>'
-        + '<span class="cue-gt-color" aria-hidden="true" hidden></span>'
-        + `<button type="button" class="cue-gt-close" aria-label="${t('タブを閉じる', 'Close tab')}">${PIN_SVG}${CLOSE_SVG}</button>`
-      const recOf = () => tabEls.get(el.dataset.tabId)
-      el.addEventListener('contextmenu', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        const rec = recOf()
-        if (!rec || renaming?.rec === rec) return
-        const box = el.getBoundingClientRect()
-        // キーボードから開いたとき（座標 0）はタブの左下に出す。
-        const keyboard = e.clientX === 0 && e.clientY === 0
-        openTabMenu(rec, keyboard ? box.left : e.clientX, keyboard ? box.bottom : e.clientY)
-      })
-      el.addEventListener('dblclick', (e) => {
-        if (e.target.closest('.cue-gt-close, .cue-gt-rename')) return
-        e.preventDefault()
-        e.stopPropagation()
-        const rec = recOf()
-        if (rec) startRename(rec)
-      })
+    // 帯の中での並べ替えとホバーカード。新しいチャットのタブにも同じものを付ける。
+    const stripBound = new WeakSet()
+    const bindStripEvents = (el) => {
+      if (stripBound.has(el)) return
+      stripBound.add(el)
+      el.addEventListener('click', (e) => { if (suppressClick) { e.preventDefault(); e.stopImmediatePropagation() } }, true)
       el.addEventListener('pointerdown', (e) => {
         hideHoverCard()
-        if (e.button !== 0 || e.target.closest('.cue-gt-close, .cue-gt-rename') || renaming?.rec?.el === el) return
+        if (!strip?.contains(el) || e.button !== 0 || e.target.closest('.cue-gt-close, .cue-gt-rename') || renaming?.rec?.el === el) return
         if (dragging || e.isPrimary === false) return
         dragging = { el, pointerId: e.pointerId, startX: e.clientX, startLeft: el.getBoundingClientRect().left, shift: 0, active: false, hadButtons: Boolean(e.buttons & 1) }
       })
       el.addEventListener('pointerenter', (e) => {
-        const rec = recOf()
+        const rec = tabEls.get(el.dataset.tabId)
         if (rec && e.pointerType !== 'touch' && !dragging?.active) queueHoverCard(rec)
       })
       el.addEventListener('pointerleave', hideHoverCard)
-      const closeBtn = el.querySelector('.cue-gt-close')
-      for (const ev of ['pointerdown', 'mousedown']) {
-        closeBtn.addEventListener(ev, (e) => e.stopPropagation())
+    }
+    const createTabEl = () => {
+      const withRec = (run) => (...args) => {
+        const rec = tabEls.get(el.dataset.tabId)
+        if (rec) run(rec, ...args)
       }
-      closeBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        const rec = tabEls.get(el.dataset.tabId)
-        if (rec) closeGlobalTab(rec.data)
-      })
-      el.addEventListener('click', (e) => {
-        if (e.target.closest('.cue-gt-close, .cue-gt-rename')) return
-        e.stopPropagation()
-        if (suppressClick) return
-        const rec = tabEls.get(el.dataset.tabId)
-        if (rec) activateGlobalTab(rec.data)
-      })
-      el.addEventListener('auxclick', (e) => {
-        if (e.button !== 1) return
-        e.preventDefault()
-        e.stopPropagation()
-        const rec = tabEls.get(el.dataset.tabId)
-        if (rec) closeGlobalTab(rec.data)
-      })
-      el.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter' && e.key !== ' ') return
-        if (e.target.closest('.cue-gt-close, .cue-gt-rename')) return
-        e.preventDefault()
-        const rec = tabEls.get(el.dataset.tabId)
-        if (rec) activateGlobalTab(rec.data)
+      const el = createTab({
+        activate: withRec((rec) => activateGlobalTab(rec.data)),
+        close: withRec((rec) => closeGlobalTab(rec.data)),
+        menu: withRec((rec, x, y) => { if (renaming?.rec !== rec) openTabMenu(rec, x, y) }),
+        rename: withRec(startRename),
       })
       return el
+    }
+
+    // 新しいチャットを開いた時点の並びを決めておき、後から開いた会話はその右に並べる。
+    const placeDraft = () => {
+      const shown = strip ? [...strip.querySelectorAll(':scope > .cue-gt-tab')].map((el) => el.dataset.tabId) : []
+      const ids = shown.length ? shown : collectTabs(readState()).map((tab) => tab.id)
+      const rest = tabOrder.filter((id) => !ids.includes(id)).slice(-200)
+      saveOrder([...rest, ...ids].filter((id) => id !== DRAFT_ID).concat(DRAFT_ID))
+      render()
+    }
+    // 送信したら、新しいチャットのあった位置をそのまま会話のタブに譲る。
+    let replacing = null
+    const settleDraft = (tabId = null) => {
+      saveOrder(tabOrder.flatMap((id) => id === DRAFT_ID ? (tabId ? [tabId] : []) : id === tabId ? [] : [id]))
+      replacing = tabId && new Set([DRAFT_ID, tabId])
+      render()
+      replacing = null
     }
 
     const render = () => {
@@ -818,15 +769,22 @@ export default function mountGlobalTabs({
       const state = readState()
       const { titles: domTitles, domIcons, statuses: nativeStatuses } = collectDomTabMeta()
       const items = collectTabs(state)
+      const draft = features.newChat?.draft?.()
+      if (draft) {
+        if (draft.active) for (const item of items) item.active = false
+        items.push({ id: DRAFT_ID, el: draft.el, active: draft.active, contentType: 'agent-session', agent: draft.agent })
+        sortTabs(items)
+      }
       const keep = new Set(items.map((item) => item.id))
       // タブの増減・並べ替えのときだけ動かす。帯ごと載せ替えたとき（プロジェクトの切り替えなど）は動かさない。
       const shown = [...strip.querySelectorAll(':scope > .cue-gt-tab')].map((el) => el.dataset.tabId)
       const moved = shown.length && mountedIn === bar.parentElement &&
         (shown.length !== items.length || items.some((item, i) => item.id !== shown[i]))
-      const playMoves = moved ? trackMoves(() => [...strip.querySelectorAll(':scope > .cue-gt-tab'), addBtn], { clip: bar }) : null
+      const swap = replacing
+      const playMoves = moved ? trackMoves(() => [...strip.querySelectorAll(':scope > .cue-gt-tab'), addBtn].filter((el) => !swap?.has(el.dataset.tabId)), { clip: bar }) : null
       for (const id of titleCacheByTabId.keys()) if (!keep.has(id)) titleCacheByTabId.delete(id)
       for (const [id, rec] of tabEls) {
-        if (!keep.has(id)) {
+        if (!keep.has(id) || (id === DRAFT_ID && rec.el !== draft.el)) {
           if (renaming?.rec === rec) finishRename(false)
           if (hoverCard && rec.el.matches(':hover')) hideHoverCard()
           rec.el.remove()
@@ -839,50 +797,24 @@ export default function mountGlobalTabs({
       for (const item of items) {
         let rec = tabEls.get(item.id)
         if (!rec) {
-          const el = createTabEl()
+          const el = item.el ?? createTabEl()
           el.dataset.tabId = item.id
+          bindStripEvents(el)
           rec = { el, data: item, iconKey: '' }
           tabEls.set(item.id, rec)
         }
-        updateIcon(rec, item, domIcons)
-        rec.data = item
         const { el } = rec
-        const title = tabTitleOf(state, item, item.worktreeId, domTitles)
-        const rawStatus = tabStatusOf(state, item, nativeStatuses)
-        const status = STATUS_LABEL[rawStatus] ? rawStatus : ''
-        const statusEl = el.querySelector('.cue-gt-status')
-        if ((statusEl.dataset.status || '') !== status) {
-          statusEl.hidden = !status
-          if (status) {
-            statusEl.dataset.status = status
-            statusEl.setAttribute('aria-label', t(...STATUS_LABEL[status]))
-            statusEl.setAttribute('role', 'img')
-          } else {
-            delete statusEl.dataset.status
-            statusEl.removeAttribute('aria-label')
-            statusEl.removeAttribute('role')
-          }
-          statusEl.innerHTML = STATUS_MARKUP[status] || ''
+        if (!item.el) {
+          updateIcon(rec, item, domIcons)
+          paintTab(el, {
+            title: tabTitleOf(state, item, item.worktreeId, domTitles),
+            status: tabStatusOf(state, item, nativeStatuses),
+            pinned: item.isPinned === true,
+            color: typeof item.color === 'string' ? item.color : '',
+            active: item.active,
+          })
         }
-        const pinned = String(item.isPinned === true)
-        if (el.dataset.pinned !== pinned) el.dataset.pinned = pinned
-        const titleEl = el.querySelector('.cue-gt-title')
-        if (titleEl.textContent !== title) titleEl.textContent = title
-        if (el.dataset.tabTitle !== title) el.dataset.tabTitle = title
-        const colorEl = el.querySelector('.cue-gt-color')
-        const color = typeof item.color === 'string' ? item.color : ''
-        if ((colorEl.dataset.color || '') !== color) {
-          colorEl.hidden = !color
-          colorEl.dataset.color = color
-          colorEl.style.backgroundColor = color
-        }
-        el.querySelector('.cue-gt-unread').hidden = !(status === 'unread' && !item.active)
-        const closeLabel = t(`タブ ${title} を閉じる`, `Close tab ${title}`)
-        const closeEl = el.querySelector('.cue-gt-close')
-        if (closeEl.getAttribute('aria-label') !== closeLabel) closeEl.setAttribute('aria-label', closeLabel)
-        const activeStr = String(item.active)
-        if (el.getAttribute('aria-selected') !== activeStr) el.setAttribute('aria-selected', activeStr)
-        if (el.dataset.active !== activeStr) el.dataset.active = activeStr
+        rec.data = item
         if (item.active) {
           activeEl = el
           activeId = item.id
@@ -915,7 +847,7 @@ export default function mountGlobalTabs({
       if (!wid || (after.activeWorktreeId && after.activeWorktreeId !== wid)) return
       if (before.activeView !== 'terminal' || after.unifiedTabsByWorktree?.[wid]?.length) return
       const removed = before.unifiedTabsByWorktree?.[wid]
-      if (!removed?.length || !isProjectWorktree(before, wid)) return
+      if (!removed?.length || !isProjectWorktree(before, wid) || features.newChat?.draft?.()?.active) return
       const active = removed.find(tab => isTabActive(before, { ...tab, worktreeId: wid })) || removed[0]
       const order = collectTabs(before).map(tab => tab.id)
       if (!order.includes(active.id)) return
@@ -1002,7 +934,11 @@ export default function mountGlobalTabs({
         return
       }
       enabled = next
-      if (!enabled) { teardown(); return }
+      if (!enabled) {
+        teardown()
+        features.newChat?.refresh?.()   // 新しいチャットのタブを純正の帯へ移す
+        return
+      }
       ensureNaming()
       loadTabCommands()
       const IGNORED_SIDEBAR_MUTATION = '.cue-closed-row, .cue-date-sep, .cue-hist-own, .tabular-nums, .cue-row-actions'
@@ -1038,7 +974,10 @@ export default function mountGlobalTabs({
     cleanupOrphans(null)
     const unsubscribe = onPrefChange(applyPref)
     features.globalTabs = {
+      get enabled() { return enabled && !stopped },
       render,
+      placeDraft,
+      settleDraft,
       stop: () => {
         stopped = true
         unsubscribe()

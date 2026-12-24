@@ -8,6 +8,7 @@ export default function mountHistory({
   exitAnimation,
   dismiss,
   notify,
+  invokeWorker,
   affectsSelector,
   watchMountedTargets,
   fiberPropsOf,
@@ -113,21 +114,6 @@ export default function mountHistory({
           body: `left-column: ${diagnostics.missing.join(', ')}`,
           autoCloseMs: 8000,
         })
-      }
-    }
-    const invokeWorker = async (args, isCurrent = () => true) => {
-      const key = features.prefs?.pluginKey?.()
-      if (!key || !isCurrent()) return null
-      let timer
-      try {
-        return await Promise.race([
-          window.UIRuntime.invoke(key, 'search-cjk-sessions', args, 3000),
-          new Promise(resolve => { timer = resources.timeout(() => resolve(null), 3000, () => resolve(null)) }),
-        ])
-      } catch {
-        return null
-      } finally {
-        resources.clear(timer)
       }
     }
     const loadOrca = async () => {

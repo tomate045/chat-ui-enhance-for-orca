@@ -21,6 +21,22 @@ export default function createCommon({
     el?.remove?.()
     after?.()
   }
+  // CUE のワーカーへの問い合わせ。応答がなければ null
+  const invokeWorker = async (args, isCurrent = () => true) => {
+    const key = features.prefs?.pluginKey?.()
+    if (!key || !isCurrent()) return null
+    let timer
+    try {
+      return await Promise.race([
+        window.UIRuntime.invoke(key, 'search-cjk-sessions', args, 3000),
+        new Promise(resolve => { timer = resources.timeout(() => resolve(null), 3000, () => resolve(null)) }),
+      ])
+    } catch {
+      return null
+    } finally {
+      resources.clear(timer)
+    }
+  }
   const notify = (options) => features.toast?.(options)
 
   // 動きの共通部品。配置は一度で確定し、前の見た目との差だけを translate で埋める（高さ・幅は動かさない）。
@@ -134,6 +150,101 @@ export default function createCommon({
     loadTabCommands()
     notify({ title: t('タブを閉じられませんでした。再度お試しください', 'Could not close tab. Please try again.'), compact: true, autoCloseMs: 2500 })
     return false
+  }
+
+  // タブの部品。横断タブと新しいチャットのタブが同じものを使い、見た目・操作・状態表示を 1 か所で決める。
+  const TAB_CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>'
+  const TAB_PIN_SVG = '<svg class="cue-gt-pin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>'
+  // 純正タブの状態表示（client の AgentStatusIndicator）と同じ要素。回転は純正の agent-working-spinner に任せる。
+  const SPINNER_HTML = '<span aria-hidden="true" data-agent-spinner="" class="agent-working-spinner"></span>'
+  const BELL_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>'
+  const TAB_STATUS_LABEL = {
+    working: ['作業中', 'Working'],
+    monitoring: ['バックグラウンド作業を監視中', 'Monitoring background tasks'],
+    permission: ['承認待ち', 'Needs approval'],
+    unread: ['未読の完了', 'Unread agent completion'],
+    failed: ['失敗', 'Failed'],
+    interrupted: ['中断', 'Interrupted'],
+    unconfirmed: ['確認できません', 'Couldn’t confirm'],
+  }
+  const TAB_STATUS_MARKUP = { working: SPINNER_HTML, unread: BELL_SVG }
+  const createTab = ({ activate, close, menu, rename }) => {
+    const el = document.createElement('div')
+    el.className = 'cue-gt-tab'
+    el.setAttribute('role', 'tab')
+    el.tabIndex = 0
+    el.innerHTML = '<span class="cue-gt-unread" aria-hidden="true" hidden></span>'
+      + '<span class="cue-gt-status" hidden></span>'
+      + '<span class="cue-gt-icon" aria-hidden="true"></span>'
+      + '<span class="cue-gt-title"></span>'
+      + '<span class="cue-gt-color" aria-hidden="true" hidden></span>'
+      + `<button type="button" class="cue-gt-close">${TAB_PIN_SVG}${TAB_CLOSE_SVG}</button>`
+    const inner = (e) => e.target.closest('.cue-gt-close, .cue-gt-rename')
+    const own = (e) => { e.preventDefault(); e.stopPropagation() }
+    el.addEventListener('contextmenu', (e) => {
+      own(e)
+      const box = el.getBoundingClientRect()
+      // キーボードから開いたとき（座標 0）はタブの左下に出す。
+      const keyboard = e.clientX === 0 && e.clientY === 0
+      menu(keyboard ? box.left : e.clientX, keyboard ? box.bottom : e.clientY)
+    })
+    if (rename) el.addEventListener('dblclick', (e) => { if (!inner(e)) { own(e); rename() } })
+    const closeBtn = el.querySelector('.cue-gt-close')
+    for (const type of ['pointerdown', 'mousedown']) closeBtn.addEventListener(type, (e) => e.stopPropagation())
+    closeBtn.addEventListener('click', (e) => { own(e); close() })
+    el.addEventListener('click', (e) => { if (!inner(e)) { e.stopPropagation(); activate() } })
+    el.addEventListener('auxclick', (e) => { if (e.button === 1) { own(e); close() } })
+    el.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && !inner(e)) { e.preventDefault(); activate() }
+    })
+    return el
+  }
+  const paintTab = (el, { title, status = '', pinned = false, color = '', active = false }) => {
+    const set = (name, value) => { if (el.dataset[name] !== value) el.dataset[name] = value }
+    const statusEl = el.querySelector('.cue-gt-status')
+    const shown = TAB_STATUS_LABEL[status] ? status : ''
+    if ((statusEl.dataset.status || '') !== shown) {
+      statusEl.hidden = !shown
+      if (shown) {
+        statusEl.dataset.status = shown
+        statusEl.setAttribute('aria-label', t(...TAB_STATUS_LABEL[shown]))
+        statusEl.setAttribute('role', 'img')
+      } else {
+        delete statusEl.dataset.status
+        statusEl.removeAttribute('aria-label')
+        statusEl.removeAttribute('role')
+      }
+      statusEl.innerHTML = TAB_STATUS_MARKUP[shown] || ''
+    }
+    set('pinned', String(pinned))
+    const titleEl = el.querySelector('.cue-gt-title')
+    if (titleEl.textContent !== title) titleEl.textContent = title
+    set('tabTitle', title)
+    const colorEl = el.querySelector('.cue-gt-color')
+    if ((colorEl.dataset.color || '') !== color) {
+      colorEl.hidden = !color
+      colorEl.dataset.color = color
+      colorEl.style.backgroundColor = color
+    }
+    const unread = el.querySelector('.cue-gt-unread'), hideUnread = !(shown === 'unread' && !active)
+    if (unread.hidden !== hideUnread) unread.hidden = hideUnread
+    const closeLabel = t(`タブ ${title} を閉じる`, `Close tab ${title}`)
+    const closeEl = el.querySelector('.cue-gt-close')
+    if (closeEl.getAttribute('aria-label') !== closeLabel) closeEl.setAttribute('aria-label', closeLabel)
+    if (el.getAttribute('aria-selected') !== String(active)) el.setAttribute('aria-selected', String(active))
+    set('active', String(active))
+  }
+  const tabMenuItem = (icon, label, run, { disabled = false, shortcut = '' } = {}) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'uir-menu-item cue-ctx-item'
+    b.setAttribute('role', 'menuitem')
+    b.innerHTML = icon + '<span></span>' + (shortcut ? '<kbd class="uir-menu-shortcut"></kbd>' : '')
+    b.children[1].textContent = label
+    if (shortcut) b.lastChild.textContent = shortcut
+    if (disabled) { b.disabled = true; b.setAttribute('aria-disabled', 'true') }
+    b.addEventListener('click', run)
+    return b
   }
 
   const affectsSelector = (records, selector, includeTarget = true) => records.some((record) => {
@@ -368,6 +479,7 @@ export default function createCommon({
     sleep,
     waitFor,
     exitAnimation,
+    invokeWorker,
     dismiss,
     notify,
     motionMs,
@@ -376,6 +488,9 @@ export default function createCommon({
     trackMoves,
     loadTabCommands,
     closeTab,
+    createTab,
+    paintTab,
+    tabMenuItem,
     affectsSelector,
     isLiveOutput,
     watchMountedTargets,

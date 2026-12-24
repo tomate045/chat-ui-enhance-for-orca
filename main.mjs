@@ -32,7 +32,7 @@ export function publishModule(dir, srcDir = SRC_DIR) {
     version: MODULE_VERSION,
     layer: 'theme',
     priority: 20,
-    requires: { 'ui-runtime': '^1.6.0' },
+    requires: { 'ui-runtime': '^1.9.0' },
     scripts: ['chat-ui-enhance.js'],
     styles: ['chat-ui-enhance.css'],  })
 }
@@ -76,6 +76,17 @@ export function findHistoryOpenerChunk(dir) {
   if (!fs.existsSync(assetsDir)) return { ok: false, file: null }
   const hits = fs.readdirSync(assetsDir).filter((name) => /^open-existing-structured-session-[\w$-]+\.js$/.test(name))
   return hits.length === 1 ? { ok: true, file: hits[0] } : { ok: false, file: null }
+}
+
+// 純正の入力欄と、会話の見た目（文字の大きさ・幅）の設定を読む部品
+export function findChatComposerChunks(dir) {
+  const assetsDir = path.join(dir, 'resources', 'app.asar.unpacked', 'out', 'renderer', 'assets')
+  if (!fs.existsSync(assetsDir)) return { ok: false, files: null }
+  const names = fs.readdirSync(assetsDir)
+  const only = (pattern) => { const hits = names.filter((name) => pattern.test(name)); return hits.length === 1 ? hits[0] : null }
+  const files = { composer: only(/^NativeChatComposer-[\w$-]+\.js$/), appearance: only(/^use-native-chat-store-appearance-style-[\w$-]+\.js$/),
+    drop: only(/^use-native-chat-picker-state-[\w$-]+\.js$/) }
+  return Object.values(files).every(Boolean) ? { ok: true, files } : { ok: false, files: null }
 }
 
 const DISPATCHED_WORKER_PREFIX = 'You are working inside Orca, a multi-agent IDE. You are a dispatched worker.'
@@ -439,6 +450,7 @@ export default async function activate(orca) {
       return { blocked: toStringIds(blocked), allowed: toStringIds(allowed) }
     }
     if (args?.op === 'resolve-history-opener') return findHistoryOpenerChunk(orcaDir())
+    if (args?.op === 'resolve-chat-composer') return findChatComposerChunks(orcaDir())
     if (args?.op !== 'list-worker-sessions') return searchCjkSessions(args)
     const result = listOrchestrationWorkerSessionIds()
     const summary = result.ok ? result.sessionIds.length : 'unavailable'
